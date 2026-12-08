@@ -1,7 +1,7 @@
 import { defaultCredentialHeaderScheme, type ModelRoute } from "../auth/model-route.js";
 
 export interface ModelRouteCliOptions {
-  modelAuth?: "gateway" | "direct" | "custom" | "local";
+  modelAuth?: "direct" | "custom" | "local";
   aiProvider?: string;
   aiApiKeyEnv?: string;
   aiBaseUrl?: string;
@@ -10,11 +10,11 @@ export interface ModelRouteCliOptions {
 }
 
 export function modelRouteFromCli(options: ModelRouteCliOptions): ModelRoute {
-  const mode = options.modelAuth ?? "gateway";
-  if (mode !== "gateway" && mode !== "direct" && mode !== "custom" && mode !== "local") {
-    throw new Error("--model-auth must be gateway, direct, custom, or local");
+  const mode =
+    options.modelAuth ?? (options.aiBaseUrl && options.agent === "pi" ? "custom" : "local");
+  if (mode !== "direct" && mode !== "custom" && mode !== "local") {
+    throw new Error("--model-auth must be direct, custom, or local");
   }
-  if (mode === "gateway") return { mode, provider: "vercel" };
   if (mode === "local") return { mode, provider: "local" };
   const provider =
     options.aiProvider ??
@@ -32,21 +32,19 @@ export function modelRouteFromCli(options: ModelRouteCliOptions): ModelRoute {
       baseUrl: options.aiBaseUrl,
     };
   }
-  if (!options.aiApiKeyEnv || !options.aiBaseUrl || !options.aiCredentialHeader) {
-    throw new Error(
-      "--model-auth custom requires --ai-api-key-env, --ai-base-url, and --ai-credential-header",
-    );
+  if (!options.aiBaseUrl) throw new Error("--model-auth custom requires --ai-base-url");
+  // Keyless endpoints (a local vLLM, llama.cpp, or Ollama server) need neither
+  // --ai-api-key-env nor --ai-credential-header. With a key, the header
+  // defaults to `authorization: Bearer <key>`.
+  const route: ModelRoute = { mode, provider, baseUrl: options.aiBaseUrl };
+  if (options.aiApiKeyEnv) route.apiKeyEnv = options.aiApiKeyEnv;
+  if (options.aiCredentialHeader) {
+    const [name, explicitScheme] = options.aiCredentialHeader.split(":");
+    const scheme = explicitScheme ?? defaultCredentialHeaderScheme(name);
+    if (scheme !== "bearer" && scheme !== "raw") {
+      throw new Error("--ai-credential-header scheme must be bearer or raw");
+    }
+    route.credentialHeader = { name, scheme };
   }
-  const [name, explicitScheme] = options.aiCredentialHeader.split(":");
-  const scheme = explicitScheme ?? defaultCredentialHeaderScheme(name);
-  if (scheme !== "bearer" && scheme !== "raw") {
-    throw new Error("--ai-credential-header scheme must be bearer or raw");
-  }
-  return {
-    mode,
-    provider,
-    apiKeyEnv: options.aiApiKeyEnv,
-    baseUrl: options.aiBaseUrl,
-    credentialHeader: { name, scheme },
-  };
+  return route;
 }

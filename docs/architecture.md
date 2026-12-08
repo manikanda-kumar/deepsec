@@ -6,7 +6,7 @@ description: "Follow one-shot setup into the append-only scan, process, revalida
 ## Initialization and steady-state pipeline
 
 ```
- scaffold → install → link/model/Sandbox → INFO + inventory
+ scaffold → install → model access   → INFO + inventory
                                            │
                                            ▼
                         baseline scan → coverage policy
@@ -28,8 +28,8 @@ representation.
 Install and auth have two levels of idempotency. Setup state avoids expensive
 work, while cheap probes still confirm `node_modules/deepsec` exists and
 rehydrate the configured model credential. The auth layer independently
-short-circuits fresh model and Sandbox probes when the exact project link,
-route, and agent set are unchanged.
+short-circuits a fresh model probe when the route and agent set are
+unchanged.
 
 ## On-disk layout
 
@@ -168,7 +168,7 @@ A plugin registers via `deepsec.config.ts`:
 
 ```ts
 export default defineConfig({
-  plugins: [vercel(), myPlugin()],
+  plugins: [myPlugin()],
 });
 ```
 

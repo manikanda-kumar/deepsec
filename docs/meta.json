@@ -5,7 +5,7 @@
     "supported-tech",
     "writing-matchers",
     "models",
-    "vercel-setup",
+    "model-access",
     "configuration",
     "architecture",
     "data-layout",

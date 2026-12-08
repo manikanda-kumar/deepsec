@@ -7,9 +7,6 @@
  * findings + verdicts persisted to disk and inspected. No network calls,
  * no real model — the stub agent emits canned output so the pipeline is
  * deterministic.
- *
- * For the live-sandbox sibling (real Vercel Sandbox + real model), see
- * `pipeline-sandbox.test.ts` (gated on credentials, opt-in).
  */
 
 import { spawnSync } from "node:child_process";

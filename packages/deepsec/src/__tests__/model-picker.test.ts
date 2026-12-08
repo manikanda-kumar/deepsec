@@ -1,9 +1,7 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   type BenchmarkResult,
   buildRecommendedModelChoices,
-  DEEPSEC_BENCHMARK_URL,
-  fetchBenchmarkResults,
   inferModelHarness,
   resolveModelProfile,
 } from "../auth/model-picker.js";
@@ -94,65 +92,38 @@ describe("DeepSecBench model picker", () => {
     });
   });
 
-  it("fetches the live leaderboard URL", async () => {
-    const fetchImpl = vi.fn(
-      async () => new Response(JSON.stringify({ results }), { status: 200 }),
-    ) as unknown as typeof fetch;
+  it("resolves best, value, and budget profiles from the bundled snapshot", async () => {
+    const route = { mode: "local" as const, provider: "local" };
 
-    await expect(fetchBenchmarkResults(fetchImpl)).resolves.toEqual({ results, live: true });
-    expect(fetchImpl).toHaveBeenCalledWith(
-      DEEPSEC_BENCHMARK_URL,
-      expect.objectContaining({ signal: expect.any(AbortSignal) }),
-    );
-  });
-
-  it("falls back to the bundled snapshot when the leaderboard is unavailable", async () => {
-    const fetchImpl = vi.fn(async () => {
-      throw new Error("offline");
-    }) as unknown as typeof fetch;
-
-    const fallback = await fetchBenchmarkResults(fetchImpl);
-    expect(fallback.live).toBe(false);
-    expect(fallback.results).toHaveLength(5);
-  });
-
-  it("resolves best, value, and budget profiles from compatible live choices", async () => {
-    const fetchImpl = vi.fn(
-      async () => new Response(JSON.stringify({ results }), { status: 200 }),
-    ) as unknown as typeof fetch;
-    const route = { mode: "gateway" as const, provider: "vercel" };
-
-    await expect(resolveModelProfile({ profile: "best", route, fetchImpl })).resolves.toMatchObject(
-      {
-        agent: "codex",
-        model: "gpt-5.6-sol",
-      },
-    );
-    await expect(
-      resolveModelProfile({ profile: "value", route, fetchImpl }),
-    ).resolves.toMatchObject({
+    await expect(resolveModelProfile({ profile: "best", route })).resolves.toMatchObject({
+      agent: "codex",
+      model: "gpt-5.6-sol",
+    });
+    await expect(resolveModelProfile({ profile: "value", route })).resolves.toMatchObject({
       agent: "pi",
       model: "moonshotai/kimi-k3",
     });
-    await expect(
-      resolveModelProfile({ profile: "budget", route, fetchImpl }),
-    ).resolves.toMatchObject({
+    await expect(resolveModelProfile({ profile: "budget", route })).resolves.toMatchObject({
       agent: "pi",
       model: "deepseek/deepseek-v4-flash",
     });
   });
 
   it("limits a profile to the harness supported by direct credentials", async () => {
-    const fetchImpl = vi.fn(
-      async () => new Response(JSON.stringify({ results }), { status: 200 }),
-    ) as unknown as typeof fetch;
-
     await expect(
       resolveModelProfile({
         profile: "budget",
         route: { mode: "direct", provider: "anthropic" },
-        fetchImpl,
       }),
     ).resolves.toMatchObject({ agent: "claude", model: "claude-opus-5" });
+  });
+
+  it("refuses benchmark profiles for a self-hosted endpoint, which serves its own model", async () => {
+    await expect(
+      resolveModelProfile({
+        profile: "best",
+        route: { mode: "custom", provider: "local", baseUrl: "http://gpu-host:8000/v1" },
+      }),
+    ).rejects.toThrow(/pass --model/);
   });
 });

@@ -20,8 +20,8 @@ Files (read in this order):
 
 ## How this relates to one-shot setup
 
-`deepsec init` now creates and installs the workspace, links and verifies
-Vercel/Sandbox/model access, writes `INFO.md`, evaluates a structured surface
+`deepsec init` now creates and installs the workspace, verifies model
+access, writes `INFO.md`, evaluates a structured surface
 inventory, and adds safe declarative matchers to `generated-matchers.ts` when
 coverage needs them.
 

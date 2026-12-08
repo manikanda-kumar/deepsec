@@ -194,9 +194,8 @@ GitHub Issues notifier would be a good first plugin to write.
 
 ## Slot 5: executor
 
-`executor` runs deepsec commands on remote infrastructure. The in-tree
-`@vercel/sandbox` executor is the canonical example. Docker, Kubernetes,
-and AWS-Batch executors all fit here.
+`executor` runs deepsec commands on remote infrastructure. deepsec ships
+no executor; Docker, Kubernetes, and AWS-Batch executors all fit here.
 
 ```ts
 interface ExecutorProvider {
@@ -207,10 +206,8 @@ interface ExecutorProvider {
 }
 ```
 
-The Vercel-Sandbox path lives in
-[`packages/deepsec/src/sandbox/`](https://github.com/vercel-labs/deepsec/tree/main/packages/deepsec/src/sandbox); it's
-not yet routed through `ExecutorProvider`. That refactor is on the
-roadmap. For now, this is the most experimental slot of the five.
+No CLI command routes through `ExecutorProvider` yet, so this is the most
+experimental slot of the five.
 
 ## Testing your plugin
 

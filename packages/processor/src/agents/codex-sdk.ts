@@ -14,7 +14,6 @@ import {
   type ThreadItem,
 } from "@openai/codex-sdk";
 import {
-  attributionHeaders,
   backoff,
   buildInvestigateJsonRepairPrompt,
   buildInvestigatePrompt,
@@ -24,7 +23,6 @@ import {
   classifyQuotaError,
   formatJsonRepairFailureDebugText,
   isContentFilterBlock,
-  isGatewayBaseUrl,
   isTransientError,
   jsonRepairFailureError,
   MAX_ATTEMPTS,
@@ -56,25 +54,6 @@ const DEFAULT_MODEL = "gpt-5.5";
 const DEFAULT_EFFORT: ModelReasoningEffort = "xhigh";
 
 /**
- * Pick a Codex sandbox mode based on whether the orchestrator is already
- * running inside a Vercel Sandbox microVM (signalled by
- * DEEPSEC_INSIDE_SANDBOX, set in setup.ts's `buildSandboxEnv`).
- *
- * - In-VM: `danger-full-access` — the VM is the boundary, and Codex's
- *   nested read-only sandbox was rejecting ~7% of cat/sed/rg calls under
- *   `approvalPolicy: "never"` (no fallback path when an op needs
- *   escalation).
- * - Local: `workspace-write` — allows reads anywhere, writes within the
- *   project, and shell execution without any approval prompts. Combined
- *   with `networkAccessEnabled: false` the agent's Bash still can't reach
- *   the network. This is the safety boundary we want when the agent is
- *   running directly on the user's laptop.
- */
-function pickSandboxMode(): "danger-full-access" | "workspace-write" {
-  return process.env.DEEPSEC_INSIDE_SANDBOX === "1" ? "danger-full-access" : "workspace-write";
-}
-
-/**
  * Codex CLI's built-in `openai` provider defaults to the WebSocket Responses
  * transport (wss://.../responses). AI Gateway doesn't expose that, so the
  * CLI gets stuck in a reconnect loop on 404. Codex also rejects any attempt
@@ -83,7 +62,7 @@ function pickSandboxMode(): "danger-full-access" | "workspace-write" {
  * gateway base_url and supports_websockets=false, and route the default
  * model through it.
  */
-const CUSTOM_PROVIDER_ID = "ai_gateway";
+const CUSTOM_PROVIDER_ID = "deepsec_provider";
 
 /**
  * The codex CLI persists thread state to `$CODEX_HOME/sessions/` (defaulting
@@ -288,14 +267,12 @@ interface CodexInvocation {
   cyberAccessProgram: CyberAccessProgram | undefined;
 }
 
-/**
- * Codex model-provider config for gateway mode. Exported for tests.
- */
-export function buildGatewayProviderConfig(
+/** Codex model-provider config for API-key mode. */
+function buildProviderConfig(
   baseUrl: string | undefined,
 ): Record<string, string | boolean | Record<string, string>> {
   const providerConfig: Record<string, string | boolean | Record<string, string>> = {
-    name: "Vercel AI Gateway (OpenAI-compat)",
+    name: "OpenAI-compatible provider",
     env_key: "OPENAI_API_KEY",
     wire_api: "responses",
     supports_websockets: false,
@@ -307,22 +284,14 @@ export function buildGatewayProviderConfig(
     const trimmed = baseUrl.replace(/\/$/, "");
     providerConfig.base_url = /\/v1$/.test(trimmed) ? trimmed : `${trimmed}/v1`;
   }
-  // App Attribution: static headers codex adds to every request to this
-  // provider. Gateway-bound only — a user-supplied direct-provider base
-  // URL gets nothing.
-  if (isGatewayBaseUrl(providerConfig.base_url as string | undefined)) {
-    providerConfig.http_headers = attributionHeaders();
-  }
   return providerConfig;
 }
 
 /**
- * Decide between gateway mode (orchestrator has an API token, we route
- * through Vercel AI Gateway via a custom provider) and subscription mode
- * (no token but the user has run `codex login` on this machine — let
- * codex use its default openai provider against their session). Sandbox
- * workers always go gateway; the preflight ensures a token is present
- * before we ever get here in that path.
+ * Decide between API-key mode (an API token is set; we route through a
+ * custom provider at OPENAI_BASE_URL) and subscription mode (no token but
+ * the user has run `codex login` on this machine — let codex use its
+ * default openai provider against their session).
  */
 export function findCodexSubscriptionHome(): string | null {
   const haveApiToken = !!(process.env.OPENAI_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN);
@@ -360,11 +329,19 @@ export function buildCodexInvocation(
   // Codex 0.143+ enables remote_plugin by default. Deepsec never wants
   // marketplace/plugin installs during investigate/revalidate — pin off
   // for both subscription and gateway modes.
+  //
+  // Codex also reports analytics, sends feedback, checks for updates, and
+  // by default exports OTEL metrics to OpenAI (Statsig). Pin all of it off
+  // so the only traffic is model requests to the configured provider.
   const pluginLockdown = {
     features: {
       plugins: false,
       remote_plugin: false,
     },
+    analytics: { enabled: false },
+    feedback: { enabled: false },
+    check_for_update_on_startup: false,
+    otel: { exporter: "none", trace_exporter: "none", metrics_exporter: "none" },
   };
 
   if (subscriptionHome) {
@@ -378,13 +355,13 @@ export function buildCodexInvocation(
     return { options, stderrLog, codexHome, cyberAccessProgram: requestedCyberAccessProgram };
   }
 
-  // Gateway mode (default): AI Gateway exposes an OpenAI-compatible
-  // endpoint. Both vars are honored; OPENAI_BASE_URL takes precedence
+  // API-key mode: an OpenAI-compatible Responses endpoint. Both vars are
+  // honored; OPENAI_BASE_URL takes precedence
   // when both are set.
   const baseUrl = process.env.OPENAI_BASE_URL ?? process.env.ANTHROPIC_BASE_URL ?? undefined;
   const apiKey = process.env.OPENAI_API_KEY ?? process.env.ANTHROPIC_AUTH_TOKEN ?? undefined;
 
-  const providerConfig = buildGatewayProviderConfig(baseUrl);
+  const providerConfig = buildProviderConfig(baseUrl);
 
   const config = {
     ...pluginLockdown,
@@ -841,13 +818,10 @@ export class CodexAgentSdkPlugin implements AgentPlugin {
             model,
             workingDirectory: projectRoot,
             skipGitRepoCheck: true,
-            // sandboxMode: in-VM uses `danger-full-access` (the VM is the
-            // boundary; the nested read-only sandbox was failing on ~7% of
-            // cat/sed/rg calls under approvalPolicy=never). Local uses
-            // `workspace-write` — reads anywhere, writes inside the project,
-            // shell allowed; networkAccessEnabled stays false either way so
-            // the agent's Bash still can't reach the network.
-            sandboxMode: pickSandboxMode(),
+            // `workspace-write`: reads anywhere, writes inside the project,
+            // shell allowed; networkAccessEnabled stays false so the
+            // agent's Bash still can't reach the network.
+            sandboxMode: "workspace-write",
             approvalPolicy: "never",
             networkAccessEnabled: false,
             modelReasoningEffort: effort,
@@ -1211,9 +1185,8 @@ export class CodexAgentSdkPlugin implements AgentPlugin {
             model,
             workingDirectory: projectRoot,
             skipGitRepoCheck: true,
-            // sandboxMode: see investigate() — in-VM uses
-            // `danger-full-access`, local uses `workspace-write`.
-            sandboxMode: pickSandboxMode(),
+            // sandboxMode: see investigate().
+            sandboxMode: "workspace-write",
             approvalPolicy: "never",
             networkAccessEnabled: false,
             modelReasoningEffort: effort,

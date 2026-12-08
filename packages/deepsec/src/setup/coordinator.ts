@@ -28,7 +28,6 @@ import {
 } from "../auth/ensure-connected-workspace.js";
 import type { ModelRoute } from "../auth/model-route.js";
 import { loadConfig } from "../load-config.js";
-import { reconcileAiGatewayDefaultsForRoute } from "../preflight.js";
 import { resolveAgentType } from "../resolve-agent-type.js";
 import {
   type CoverageReport,
@@ -86,10 +85,6 @@ export interface SetupWorkflowOptions {
   packageManager?: SupportedPackageManager;
   skipInstall?: boolean;
   nonInteractive?: boolean;
-  teamId?: string;
-  vercelProjectId?: string;
-  allowProjectCreate?: boolean;
-  vercelProjectName?: string;
   concurrency?: number;
   through?: SetupThrough;
   maxCostUsd?: number;
@@ -325,18 +320,10 @@ export async function runSetupWorkflow(
     connect: async (setupOptions, previous) => {
       const agentType = resolveAgentType(setupOptions.agent);
       const result = await ensureConnectedWorkspace({
-        workspaceDir,
-        interactive: !setupOptions.nonInteractive,
-        modelRoute: setupOptions.modelRoute ?? { mode: "gateway", provider: "vercel" },
+        modelRoute: setupOptions.modelRoute ?? { mode: "local", provider: "local" },
         agentTypes: [agentType],
         env: process.env,
-        teamId: setupOptions.teamId,
-        projectId: setupOptions.vercelProjectId,
-        allowCreate: setupOptions.allowProjectCreate,
-        projectName: setupOptions.vercelProjectName,
         previous: previous as unknown as ConnectionVerificationCheckpoint | undefined,
-        onLog: (message) => log(message, "login"),
-        dependencies: {},
       });
       return {
         verification: result.verification as unknown as Record<string, unknown>,
@@ -441,10 +428,9 @@ export async function runSetupWorkflow(
     const route = options.modelRoute ??
       checkpointRoute ??
       (existingConfig?.config.ai as ModelRoute | undefined) ?? {
-        mode: "gateway",
-        provider: "vercel",
+        mode: "local",
+        provider: "local",
       };
-    reconcileAiGatewayDefaultsForRoute(route);
     const agentConfig = buildAgentConfig({ agentType, model, thinkingLevel, modelRoute: route });
     reconcileWorkspaceConfig(workspaceDir, route, agentType, model, thinkingLevel);
 
@@ -454,8 +440,6 @@ export async function runSetupWorkflow(
     const loginInput = digest({
       route,
       agentType,
-      teamId: options.teamId,
-      projectId: options.vercelProjectId,
     });
     if (!isCheckpointCurrent(state, "login", loginInput)) {
       const connected = await runPhase(state, reporter, "login", loginInput, () =>
@@ -475,7 +459,7 @@ export async function runSetupWorkflow(
       reporter.emit({
         type: "phase-skip",
         phase: "login",
-        reason: "Vercel link and model access are current",
+        reason: "model access is current",
       });
     }
     assertWithinDuration();

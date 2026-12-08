@@ -189,7 +189,7 @@ export function phaseLabel(phase: SetupPhase): string {
     {
       scaffold: "Workspace",
       install: "Install",
-      login: "Vercel and model access",
+      login: "Model access",
       info: "Threat model",
       "baseline-scan": "Baseline scan",
       coverage: "Coverage",

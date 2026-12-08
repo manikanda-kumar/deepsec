@@ -9,7 +9,6 @@ import { shouldUseHeadlessMode } from "../setup/interaction.js";
 import { acquireSetupLock } from "../setup/lock.js";
 import { runSetupNextStep, type SetupNextStep } from "../setup/next-step.js";
 import { type ModelRouteCliOptions, modelRouteFromCli } from "../setup/options.js";
-import { deterministicVercelProjectName } from "../setup/project-name.js";
 import {
   parseSetupOutputMode,
   type SetupOutputMode,
@@ -31,9 +30,6 @@ export interface SetupCommandOptions extends ModelRouteCliOptions {
   headless?: boolean;
   nonInteractive?: boolean;
   yes?: boolean;
-  vercelTeamId?: string;
-  vercelProjectId?: string;
-  vercelProjectName?: string;
   concurrency?: number;
   tui?: boolean;
   output?: SetupOutputMode | string;
@@ -106,7 +102,7 @@ export async function setupCommand(options: SetupCommandOptions): Promise<void> 
   if (!model && (profile || (headless && options.yes && !getConfig()?.defaultModel))) {
     const choice = await resolveModelProfile({
       profile: profile ?? "best",
-      route: route ?? { mode: "gateway", provider: "vercel" },
+      route: route ?? { mode: "local", provider: "local" },
       agent,
     });
     agent = choice.agent;
@@ -136,11 +132,6 @@ export async function setupCommand(options: SetupCommandOptions): Promise<void> 
       packageManager: options.packageManager,
       skipInstall: options.skipInstall,
       nonInteractive: headless,
-      teamId: options.vercelTeamId,
-      vercelProjectId: options.vercelProjectId,
-      allowProjectCreate: options.yes,
-      vercelProjectName:
-        options.vercelProjectName ?? deterministicVercelProjectName(projectId, projectRoot),
       concurrency: options.concurrency,
       through: options.through,
       maxCostUsd: options.maxCostUsd,

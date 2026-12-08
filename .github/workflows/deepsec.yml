@@ -51,7 +51,8 @@ jobs:
       - id: deepsec
         working-directory: .deepsec
         env:
-          AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_BASE_URL: ${{ secrets.OPENAI_BASE_URL }}
           CLAUDE_CODE_EXECUTABLE: claude
           BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: |

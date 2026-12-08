@@ -3,9 +3,6 @@ import { BOLD, CYAN, DIM, RESET } from "../formatters.js";
 import { SetupProtocolError } from "../setup/protocol.js";
 import type { ModelRoute } from "./model-route.js";
 
-export const DEEPSEC_BENCHMARK_URL =
-  "https://vercel.com/ai-gateway/leaderboards/deepsecbench/results.json";
-
 export type ModelHarness = "codex" | "claude" | "pi";
 
 export interface BenchmarkResult {
@@ -34,7 +31,9 @@ export interface InteractiveModelSelection {
 
 export type ModelProfile = "best" | "value" | "budget";
 
-const FALLBACK_RESULTS: BenchmarkResult[] = [
+// Bundled DeepSecBench snapshot. deepsec never fetches benchmark data over
+// the network; update this table when a new snapshot ships.
+const BENCHMARK_RESULTS: BenchmarkResult[] = [
   {
     rank: 1,
     model: "gpt-5.6-sol",
@@ -98,37 +97,6 @@ const PREFERRED_MODELS = [
   "deepseek/deepseek-v4-flash",
 ] as const;
 
-function isBenchmarkResult(value: unknown): value is BenchmarkResult {
-  if (!value || typeof value !== "object") return false;
-  const result = value as Record<string, unknown>;
-  return (
-    typeof result.rank === "number" &&
-    typeof result.model === "string" &&
-    typeof result.reasoning === "string" &&
-    typeof result.modelId === "string" &&
-    typeof result.score === "number" &&
-    typeof result.cost === "number" &&
-    (result.harness === "codex" || result.harness === "claude" || result.harness === "pi")
-  );
-}
-
-export async function fetchBenchmarkResults(
-  fetchImpl: typeof fetch = fetch,
-): Promise<{ results: BenchmarkResult[]; live: boolean }> {
-  try {
-    const response = await fetchImpl(DEEPSEC_BENCHMARK_URL, {
-      signal: AbortSignal.timeout(5_000),
-    });
-    if (!response.ok) throw new Error(`DeepSecBench returned HTTP ${response.status}`);
-    const payload = (await response.json()) as { results?: unknown[] };
-    const results = (payload.results ?? []).filter(isBenchmarkResult);
-    if (results.length === 0) throw new Error("DeepSecBench returned no usable results");
-    return { results, live: true };
-  } catch {
-    return { results: FALLBACK_RESULTS, live: false };
-  }
-}
-
 function strongest(results: BenchmarkResult[], modelId: string): BenchmarkResult | undefined {
   return results
     .filter((result) => result.modelId === modelId)
@@ -146,7 +114,7 @@ function thinkingLevel(reasoning: string): string | undefined {
 
 export function buildRecommendedModelChoices(results: BenchmarkResult[]): RecommendedModelChoice[] {
   const selected = PREFERRED_MODELS.map(
-    (modelId) => strongest(results, modelId) ?? strongest(FALLBACK_RESULTS, modelId),
+    (modelId) => strongest(results, modelId) ?? strongest(BENCHMARK_RESULTS, modelId),
   ).filter((result): result is BenchmarkResult => result !== undefined);
   const cheapest = Math.min(...selected.map((result) => result.cost));
   return selected.map((result) => ({
@@ -185,19 +153,24 @@ export async function resolveModelProfile(options: {
   profile: ModelProfile;
   route: ModelRoute;
   agent?: string;
-  fetchImpl?: typeof fetch;
 }): Promise<
   InteractiveModelSelection & {
     profile: ModelProfile;
     score: number;
     relativePrice: number;
-    live: boolean;
     label: string;
   }
 > {
-  const benchmark = await fetchBenchmarkResults(options.fetchImpl);
+  if (options.route.mode === "custom") {
+    throw new SetupProtocolError({
+      code: "MODEL_PROFILE_UNAVAILABLE",
+      kind: "failure",
+      message:
+        "Benchmark profiles name hosted models; pass --model <provider/model> for a self-hosted endpoint",
+    });
+  }
   const requiredHarness = compatibleHarness(options.route, options.agent);
-  const choices = buildRecommendedModelChoices(benchmark.results).filter(
+  const choices = buildRecommendedModelChoices(BENCHMARK_RESULTS).filter(
     (choice) => !requiredHarness || choice.agent === requiredHarness,
   );
   const byScore = [...choices].sort((left, right) => right.score - left.score);
@@ -221,7 +194,6 @@ export async function resolveModelProfile(options: {
     thinkingLevel: selected.thinkingLevel,
     score: selected.score,
     relativePrice: selected.relativePrice,
-    live: benchmark.live,
     label: selected.label,
   };
 }
@@ -254,19 +226,19 @@ function formatRelativePrice(value: number): string {
 export async function promptForModelSelection(options: {
   route: ModelRoute;
   agent?: string;
-  fetchImpl?: typeof fetch;
 }): Promise<InteractiveModelSelection> {
   console.log("\nChoose the model Deepsec should use:");
-  console.log(`  ${DIM}Loading current DeepSecBench recommendations…${RESET}`);
-  const benchmark = await fetchBenchmarkResults(options.fetchImpl);
   const requiredHarness = compatibleHarness(options.route, options.agent);
-  const recommendations = buildRecommendedModelChoices(benchmark.results);
-  const choices = recommendations.filter(
-    (choice) => !requiredHarness || choice.agent === requiredHarness,
-  );
+  const recommendations = buildRecommendedModelChoices(BENCHMARK_RESULTS);
+  // Recommendations name hosted models; a self-hosted endpoint serves
+  // whatever it was started with, so only the custom slug applies.
+  const choices =
+    options.route.mode === "custom"
+      ? []
+      : recommendations.filter((choice) => !requiredHarness || choice.agent === requiredHarness);
   const prompt = createInterface({ input: process.stdin, output: process.stdout });
   try {
-    if (choices.length < recommendations.length) {
+    if (choices.length > 0 && choices.length < recommendations.length) {
       console.log(
         `  ${DIM}Showing ${displayHarness(requiredHarness!)} models compatible with the selected credential route.${RESET}`,
       );
@@ -277,10 +249,14 @@ export async function promptForModelSelection(options: {
       );
     }
     const customIndex = choices.length + 1;
-    console.log(`  ${customIndex}. Paste a custom model slug`);
     console.log(
-      `  ${DIM}DeepSecBench score; price is total benchmark-run cost relative to the cheapest recommendation. ${benchmark.live ? "Live data." : "Cached fallback data."}${RESET}`,
+      `  ${customIndex}. Paste a custom model slug${choices.length === 0 ? " (provider/model, e.g. local/glm-5.3-flash)" : ""}`,
     );
+    if (choices.length > 0) {
+      console.log(
+        `  ${DIM}DeepSecBench score (bundled snapshot); price is total benchmark-run cost relative to the cheapest recommendation.${RESET}`,
+      );
+    }
     const answer = (await prompt.question("\nModel [1]: ")).trim() || "1";
     const selected = Number(answer);
     if (Number.isInteger(selected) && selected >= 1 && selected <= choices.length) {

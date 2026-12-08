@@ -198,27 +198,18 @@ export default defineConfig({
     fs.mkdirSync(targetRoot);
     fs.writeFileSync(path.join(targetRoot, "index.ts"), "export const value = 1;\n");
 
-    const result = runBundle(
-      [
-        "init",
-        workspace,
-        targetRoot,
-        "--plan",
-        "--model",
-        "gpt-5.6-sol",
-        "--agent",
-        "codex",
-        "--output",
-        "json",
-      ],
-      {
-        env: {
-          VERCEL_TOKEN: "test-token",
-          VERCEL_TEAM_ID: "team_test",
-          VERCEL_PROJECT_ID: "prj_test",
-        },
-      },
-    );
+    const result = runBundle([
+      "init",
+      workspace,
+      targetRoot,
+      "--plan",
+      "--model",
+      "gpt-5.6-sol",
+      "--agent",
+      "codex",
+      "--output",
+      "json",
+    ]);
 
     expect(result.status, result.stderr).toBe(0);
     expect(JSON.parse(result.stdout)).toMatchObject({
@@ -386,7 +377,6 @@ export default defineConfig({
       expect(gitignore).toContain("data/*/runs/");
       expect(gitignore).toContain("data/*/project.json");
       expect(gitignore).toContain("data/*/setup/");
-      expect(gitignore).toContain(".vercel/");
       // Bare `data/` line should NOT be present — that would shadow INFO.md.
       expect(gitignore).not.toMatch(/^data\/$/m);
 

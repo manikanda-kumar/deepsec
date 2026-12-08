@@ -2,8 +2,17 @@ import { describe, expect, it } from "vitest";
 import { modelRouteFromCli } from "../setup/options.js";
 
 describe("modelRouteFromCli", () => {
-  it("defaults to the Vercel gateway", () => {
-    expect(modelRouteFromCli({})).toEqual({ mode: "gateway", provider: "vercel" });
+  it("defaults to local subscriptions, and to a custom route for Pi with a base URL", () => {
+    expect(modelRouteFromCli({})).toEqual({ mode: "local", provider: "local" });
+    expect(
+      modelRouteFromCli({ agent: "pi", aiProvider: "local", aiBaseUrl: "http://gpu-host:8000/v1" }),
+    ).toEqual({ mode: "custom", provider: "local", baseUrl: "http://gpu-host:8000/v1" });
+  });
+
+  it("rejects the removed gateway mode", () => {
+    expect(() => modelRouteFromCli({ modelAuth: "gateway" as never })).toThrow(
+      /direct, custom, or local/,
+    );
   });
 
   it("supports local subscriptions with no credential wiring", () => {
@@ -25,10 +34,13 @@ describe("modelRouteFromCli", () => {
     });
   });
 
-  it("requires complete custom credential routing", () => {
+  it("requires a base URL for custom routes but no credential", () => {
     expect(() => modelRouteFromCli({ modelAuth: "custom", aiProvider: "acme" })).toThrow(
-      /requires --ai-api-key-env/,
+      /requires --ai-base-url/,
     );
+    expect(
+      modelRouteFromCli({ modelAuth: "custom", aiProvider: "acme", aiBaseUrl: "http://h:8000/v1" }),
+    ).toEqual({ mode: "custom", provider: "acme", baseUrl: "http://h:8000/v1" });
     expect(
       modelRouteFromCli({
         modelAuth: "custom",

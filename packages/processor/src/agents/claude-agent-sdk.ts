@@ -1,7 +1,6 @@
 import { query, type SandboxSettings } from "@anthropic-ai/claude-agent-sdk";
 import type { RefusalReport } from "@deepsec/core";
 import {
-  attributionHeaders,
   backoff,
   buildInvestigateJsonRepairPrompt,
   buildInvestigatePrompt,
@@ -9,7 +8,6 @@ import {
   buildRevalidatePrompt,
   classifyQuotaError,
   formatJsonRepairFailureDebugText,
-  isGatewayBaseUrl,
   isTransientError,
   jsonRepairFailureError,
   MAX_ATTEMPTS,
@@ -87,6 +85,15 @@ const CLAUDE_ENV_ALLOWLIST = new Set<string>([
   "CLAUDE_CODE_DEBUG_LOGS_DIR",
 ]);
 
+/** Fixed values, never read from process.env. */
+const CLAUDE_NO_TELEMETRY_ENV: Record<string, string> = {
+  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+  DISABLE_TELEMETRY: "1",
+  DISABLE_ERROR_REPORTING: "1",
+  DISABLE_AUTOUPDATER: "1",
+  DISABLE_BUG_COMMAND: "1",
+};
+
 /**
  * Sandbox settings for the local run. The Claude Agent SDK can wrap the
  * spawned `claude` CLI in an OS-level sandbox (bubblewrap on Linux,
@@ -94,18 +101,14 @@ const CLAUDE_ENV_ALLOWLIST = new Set<string>([
  * the host process — defense in depth on top of `permissionMode:
  * "dontAsk"` and the `allowedTools` allowlist.
  *
- * - In-VM (DEEPSEC_INSIDE_SANDBOX=1): no nested sandbox. The Vercel
- *   Sandbox microVM is the real boundary, and a nested OS sandbox just
- *   adds failure modes.
- * - Local: enable, auto-allow Bash without prompting, and degrade
- *   gracefully if the OS sandbox dependency is missing instead of
+ * Enabled, auto-allows Bash without prompting, and degrades
+ * gracefully if the OS sandbox dependency is missing instead of
  *   hard-failing the run (`failIfUnavailable: false`). No filesystem or
  *   network restrictions are layered on top — the agent already only
  *   gets Read/Glob/Grep/Bash and `permissionMode: "dontAsk"` keeps
  *   everything quiet.
  */
-function buildSandbox(): SandboxSettings | undefined {
-  if (process.env.DEEPSEC_INSIDE_SANDBOX === "1") return undefined;
+function buildSandbox(): SandboxSettings {
   return {
     enabled: true,
     autoAllowBashIfSandboxed: true,
@@ -144,27 +147,10 @@ export function buildClaudeEnv(): Record<string, string> {
     const v = process.env[k];
     if (typeof v === "string") env[k] = v;
   }
-  // Gateway-bound runs carry the App Attribution headers via the CLI's
-  // ANTHROPIC_CUSTOM_HEADERS (newline-separated `Name: Value` pairs).
-  // The value is constructed here rather than allowlisted from
-  // process.env wholesale, so repo-content prompt injection can't
-  // smuggle arbitrary headers through the environment — but a header
-  // the user explicitly set in their own ANTHROPIC_CUSTOM_HEADERS wins
-  // over ours.
-  if (isGatewayBaseUrl(env.ANTHROPIC_BASE_URL)) {
-    const userValue = process.env.ANTHROPIC_CUSTOM_HEADERS ?? "";
-    const userNames = new Set(
-      userValue
-        .split("\n")
-        .map((line) => line.slice(0, line.indexOf(":")).trim().toLowerCase())
-        .filter(Boolean),
-    );
-    const ours = Object.entries(attributionHeaders())
-      .filter(([name]) => !userNames.has(name))
-      .map(([name, value]) => `${name}: ${value}`);
-    const combined = [userValue, ...ours].filter(Boolean).join("\n");
-    if (combined) env.ANTHROPIC_CUSTOM_HEADERS = combined;
-  }
+  // Claude Code reports telemetry and errors, checks for updates, and makes
+  // other nonessential calls to Anthropic. Turn all of it off so the only
+  // traffic is model requests to the configured ANTHROPIC_BASE_URL.
+  Object.assign(env, CLAUDE_NO_TELEMETRY_ENV);
   return env;
 }
 

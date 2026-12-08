@@ -4,7 +4,6 @@ import path from "node:path";
 import { defineConfig, type FileRecord, setLoadedConfig } from "@deepsec/core";
 import type { DeclarativeMatcherSpec } from "@deepsec/scanner";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { applyAiGatewayDefaults } from "../preflight.js";
 import { runSetupWorkflow, type SetupWorkflowOptions } from "../setup/coordinator.js";
 import { writeGeneratedMatchers } from "../setup/generated-matchers.js";
 import {
@@ -17,7 +16,7 @@ const originalCwd = process.cwd();
 afterEach(() => process.chdir(originalCwd));
 
 describe("one-shot setup coordinator", () => {
-  it("honors a local route selected during setup despite ambient workspace OIDC", async () => {
+  it("persists a self-hosted route selected during setup without adding credentials", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "deepsec-local-route-"));
     const workspace = path.join(root, ".deepsec");
     const project = path.join(root, "app");
@@ -34,8 +33,6 @@ describe("one-shot setup coordinator", () => {
     );
 
     const names = [
-      "VERCEL_OIDC_TOKEN",
-      "AI_GATEWAY_API_KEY",
       "ANTHROPIC_AUTH_TOKEN",
       "OPENAI_API_KEY",
       "ANTHROPIC_BASE_URL",
@@ -43,17 +40,20 @@ describe("one-shot setup coordinator", () => {
     ];
     const saved = Object.fromEntries(names.map((name) => [name, process.env[name]]));
     for (const name of names) delete process.env[name];
+    const route = {
+      mode: "custom" as const,
+      provider: "local",
+      baseUrl: "http://gpu-host:8000/v1",
+    };
 
     try {
-      process.env.VERCEL_OIDC_TOKEN = "oidc-tok";
-      await applyAiGatewayDefaults();
-
       await runSetupWorkflow({
         workspaceDir: workspace,
         projectId: "app",
         projectRoot: project,
-        agent: "codex",
-        modelRoute: { mode: "local", provider: "local" },
+        agent: "pi",
+        model: "local/glm-5.3-flash",
+        modelRoute: route,
         through: "login",
         services: {
           install: async () => {
@@ -61,20 +61,16 @@ describe("one-shot setup coordinator", () => {
             return { packageManager: "npm", version: "test", installed: true };
           },
           connect: async () => {
-            expect(process.env.VERCEL_OIDC_TOKEN).toBe("oidc-tok");
-            expect(process.env.AI_GATEWAY_API_KEY).toBeUndefined();
             expect(process.env.OPENAI_API_KEY).toBeUndefined();
             expect(process.env.OPENAI_BASE_URL).toBeUndefined();
-            return {
-              verification: { route: { mode: "local", provider: "local" } },
-            };
+            return { verification: { route } };
           },
         },
         onLog: () => undefined,
       });
 
       expect(fs.readFileSync(path.join(workspace, "deepsec.config.ts"), "utf8")).toContain(
-        'ai: {"mode":"local","provider":"local"}',
+        'ai: {"mode":"custom","provider":"local","baseUrl":"http://gpu-host:8000/v1"}',
       );
     } finally {
       for (const [name, value] of Object.entries(saved)) {

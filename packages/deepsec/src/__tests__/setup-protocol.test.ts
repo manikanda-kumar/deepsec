@@ -40,7 +40,7 @@ describe("headless setup protocol", () => {
     expect(payload.documentation).toMatchObject({
       skill: "/tmp/example/.deepsec/node_modules/deepsec/SKILL.md",
       gettingStarted: "/tmp/example/.deepsec/node_modules/deepsec/dist/docs/getting-started.md",
-      vercelSetup: "/tmp/example/.deepsec/node_modules/deepsec/dist/docs/vercel-setup.md",
+      modelAccess: "/tmp/example/.deepsec/node_modules/deepsec/dist/docs/model-access.md",
     });
     expect(formatSetupErrorHuman(error)).toContain(
       "cat '/tmp/example/.deepsec/node_modules/deepsec/SKILL.md'",

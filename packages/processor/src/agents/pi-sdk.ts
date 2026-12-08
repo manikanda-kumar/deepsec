@@ -18,7 +18,6 @@ import {
   type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import {
-  attributionHeaders,
   backoff,
   buildInvestigateJsonRepairPrompt,
   buildInvestigatePrompt,
@@ -27,7 +26,6 @@ import {
   classifyQuotaError,
   formatJsonRepairFailureDebugText,
   isTransientError,
-  isUsingAiGateway,
   jsonRepairFailureError,
   MAX_ATTEMPTS,
   type ParsedInvestigateResults,
@@ -57,16 +55,10 @@ import type {
 const DEFAULT_MODEL = "zai/glm-5.2";
 const DEFAULT_THINKING_LEVEL = "xhigh";
 const DEFAULT_TOOLS = ["read", "grep", "find", "ls"];
-const GATEWAY_PROVIDER = "vercel-ai-gateway";
-// pi's built-in gateway provider speaks the gateway's Anthropic Messages
-// endpoint (since pi 0.81) — NOT the OpenAI-compat one. This matters for
-// Gemini 3.x: the Anthropic wire format round-trips thinking signatures,
-// which Gemini requires on replayed tool calls; pi's openai-completions
-// client drops the gateway's `extra_content.google.thought_signature`
-// and every multi-turn tool session 400s. Keep pass-through models on
-// the same api/baseUrl as the built-in provider.
-const GATEWAY_BASE_URL = "https://ai-gateway.vercel.sh";
-const GATEWAY_API = "anthropic-messages" as const;
+// Pass-through models for a custom --ai-base-url (vLLM, llama.cpp, Ollama,
+// SGLang, ...) speak plain OpenAI chat completions. Conservative compat:
+// no `developer` role, no `store`, no `reasoning_effort`, `max_tokens`.
+const CUSTOM_ENDPOINT_API = "openai-completions" as const;
 const TOOL_ERROR_DETAIL_LIMIT = 500;
 
 const DEEPSEC_SYSTEM_NOTE =
@@ -297,37 +289,7 @@ function modelProviderFromName(modelName: string | undefined): string | undefine
   return modelName.slice(0, slash);
 }
 
-function stripGatewayProviderPrefix(modelName: string): string {
-  const prefix = `${GATEWAY_PROVIDER}/`;
-  return modelName.startsWith(prefix) ? modelName.slice(prefix.length) : modelName;
-}
-
-function isGatewayModelRequest(requested: string, cfg: PiAgentConfig): boolean {
-  return Boolean(
-    isUsingAiGateway() && !cfg.aiBaseUrl && !cfg.aiProvider && requested.includes("/"),
-  );
-}
-
-/**
- * First non-empty env credential. `||` (not `??`) on purpose: a set-but-
- * empty ANTHROPIC_API_KEY would otherwise "win" the chain and produce a
- * confusing provider-auth error downstream.
- */
-function getGatewayCredential(): string | undefined {
-  return (
-    process.env.AI_GATEWAY_API_KEY ||
-    process.env.VERCEL_OIDC_TOKEN ||
-    process.env.OPENAI_API_KEY ||
-    process.env.ANTHROPIC_AUTH_TOKEN ||
-    process.env.ANTHROPIC_API_KEY ||
-    undefined
-  );
-}
-
 async function configureRuntimeAuth(runtime: ModelRuntime, cfg: PiAgentConfig): Promise<void> {
-  const gatewayKey = getGatewayCredential();
-  if (gatewayKey) await runtime.setRuntimeApiKey(GATEWAY_PROVIDER, gatewayKey);
-
   const anthropicKey = process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN;
   if (anthropicKey) await runtime.setRuntimeApiKey("anthropic", anthropicKey);
 
@@ -343,16 +305,6 @@ async function configureRuntimeAuth(runtime: ModelRuntime, cfg: PiAgentConfig): 
 
 /** Exported for tests. */
 export function configureProviderOverrides(registry: ModelRegistry, cfg: PiAgentConfig): void {
-  // App Attribution for every request the gateway provider serves,
-  // including models from pi's builtin vercel-ai-gateway catalog: a
-  // header-only extension registration merges over the builtin provider
-  // (its model catalog survives — pi only remaps models when the
-  // extension defines `models` or `baseUrl`), and the runtime folds
-  // extension headers into each request's assembled headers. Registered
-  // unconditionally: this provider only ever talks to the gateway host,
-  // so the headers can't leak to direct providers.
-  registry.registerProvider(GATEWAY_PROVIDER, { headers: attributionHeaders() });
-
   if (process.env.ANTHROPIC_BASE_URL) {
     registry.registerProvider("anthropic", { baseUrl: process.env.ANTHROPIC_BASE_URL });
   }
@@ -378,21 +330,23 @@ export function configureProviderOverrides(registry: ModelRegistry, cfg: PiAgent
   }
 }
 
-function createGatewayPassThroughModel(modelId: string): PiProviderModelConfig {
+function createCustomEndpointModel(modelId: string): PiProviderModelConfig {
   return {
     id: modelId,
     name: modelId,
-    api: GATEWAY_API,
+    api: CUSTOM_ENDPOINT_API,
     reasoning: true,
-    input: ["text", "image"],
-    cost: {
-      input: 0,
-      output: 0,
-      cacheRead: 0,
-      cacheWrite: 0,
-    },
+    input: ["text"],
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     contextWindow: 128_000,
-    maxTokens: 32_000,
+    maxTokens: 16_384,
+    compat: {
+      supportsStore: false,
+      supportsDeveloperRole: false,
+      supportsReasoningEffort: false,
+      maxTokensField: "max_tokens",
+      supportsLongCacheRetention: false,
+    },
   };
 }
 
@@ -417,71 +371,57 @@ function dedupeProviderModels(models: PiProviderModelConfig[]): PiProviderModelC
   return Array.from(byId.values());
 }
 
-function registerGatewayModelIfNeeded(
+/**
+ * A custom --ai-base-url serves whatever model it was started with, which
+ * pi's catalog does not know. Register `provider/model` as a pass-through
+ * model on that endpoint so the slug resolves. Catalog models (for
+ * example `openai/gpt-5.5` behind an OpenAI-compatible proxy) keep their
+ * catalog definition and only get the base URL override.
+ */
+function registerCustomEndpointModelIfNeeded(
   registry: ModelRegistry,
   requested: string,
   cfg: PiAgentConfig,
 ): void {
-  if (!isGatewayModelRequest(requested, cfg)) return;
-  const gatewayModelId = stripGatewayProviderPrefix(requested);
-  if (registry.find(GATEWAY_PROVIDER, gatewayModelId)) return;
-
-  const existingGatewayModels = registry
+  if (!cfg.aiBaseUrl) return;
+  const slash = requested.indexOf("/");
+  const provider = cfg.aiProvider ?? (slash > 0 ? requested.slice(0, slash) : undefined);
+  if (!provider) return;
+  const modelId =
+    slash > 0 && requested.slice(0, slash) === provider ? requested.slice(slash + 1) : requested;
+  if (registry.find(provider, modelId)) return;
+  const existing = registry
     .getAll()
-    .filter((model) => model.provider === GATEWAY_PROVIDER)
+    .filter((model) => model.provider === provider)
     .map(piModelToProviderModelConfig);
-  const models = dedupeProviderModels([
-    ...existingGatewayModels,
-    createGatewayPassThroughModel(gatewayModelId),
-  ]);
-
-  registry.registerProvider(GATEWAY_PROVIDER, {
-    baseUrl: GATEWAY_BASE_URL,
-    apiKey: getGatewayCredential() ?? "$AI_GATEWAY_API_KEY",
-    api: GATEWAY_API,
-    models,
-    // Re-registration merges over the attribution-only registration from
-    // configureProviderOverrides; repeat the headers so this call is
-    // correct standalone (tests construct registries without overrides).
-    headers: attributionHeaders(),
+  const credential = cfg.aiApiKeyEnv ? process.env[cfg.aiApiKeyEnv] : undefined;
+  registry.registerProvider(provider, {
+    baseUrl: cfg.aiBaseUrl,
+    api: CUSTOM_ENDPOINT_API,
+    // Keyless servers still need a non-empty value for pi's auth check; the
+    // header it produces is ignored by servers that run without auth.
+    apiKey: credential ?? "no-key",
+    models: dedupeProviderModels([...existing, createCustomEndpointModel(modelId)]),
   });
 }
 
 function resolvePiModel(registry: ModelRegistry, requested: string, cfg: PiAgentConfig): PiModel {
-  const preferGateway = Boolean(isUsingAiGateway() && !cfg.aiBaseUrl && !cfg.aiProvider);
-  if (preferGateway) {
-    const gatewayModel = registry.find(GATEWAY_PROVIDER, stripGatewayProviderPrefix(requested));
-    if (gatewayModel) return gatewayModel;
-  }
-
   const slash = requested.indexOf("/");
   if (slash > 0) {
-    const provider = requested.slice(0, slash);
-    const modelId = requested.slice(slash + 1);
-    const direct = registry.find(provider, modelId);
-
-    // An explicit custom override (--ai-provider, or --ai-base-url
-    // without a provider name) targets the direct provider — never
-    // silently reroute through the gateway. Matters since pi 0.81 ships
-    // a populated gateway catalog: without this check, the gateway
-    // entry would shadow the user's configured provider.
-    const customOverrideTargetsProvider =
-      cfg.aiProvider === provider || (!cfg.aiProvider && !!cfg.aiBaseUrl);
-    if (customOverrideTargetsProvider && direct) return direct;
-
-    const gatewayModel = registry.find(GATEWAY_PROVIDER, requested);
-    if (gatewayModel) return gatewayModel;
-
-    if (direct && !preferGateway) return direct;
-    if (direct && registry.hasConfiguredAuth(direct)) return direct;
+    const direct = registry.find(requested.slice(0, slash), requested.slice(slash + 1));
+    if (direct) return direct;
+    // --ai-provider names a provider that differs from the slug prefix.
+    if (cfg.aiProvider) {
+      const viaProvider = registry.find(cfg.aiProvider, requested);
+      if (viaProvider) return viaProvider;
+    }
   } else {
     const matches = registry.getAll().filter((m) => m.id === requested);
-    const gatewayMatch = matches.find((m) => m.provider === GATEWAY_PROVIDER);
-    const availableMatch = matches.find((m) => registry.hasConfiguredAuth(m));
-    const firstMatch = preferGateway
-      ? (gatewayMatch ?? availableMatch)
-      : (availableMatch ?? gatewayMatch);
-    if (firstMatch) return firstMatch;
+    const preferred =
+      (cfg.aiProvider && matches.find((m) => m.provider === cfg.aiProvider)) ||
+      matches.find((m) => registry.hasConfiguredAuth(m)) ||
+      matches[0];
+    if (preferred) return preferred;
   }
 
   const examples = registry
@@ -490,11 +430,11 @@ function resolvePiModel(registry: ModelRegistry, requested: string, cfg: PiAgent
     .map((m) => `${m.provider}/${m.id}`)
     .join(", ");
   throw new Error(
-    `Pi model not found: ${requested}. Use provider/model, for example ${examples || DEFAULT_MODEL}.`,
+    `Pi model not found: ${requested}. Use provider/model, for example ${examples || DEFAULT_MODEL}, or pass --ai-base-url for a self-hosted endpoint.`,
   );
 }
 
-export async function resolvePiModelWithDynamicGateway(
+export async function resolvePiModelWithCustomEndpoint(
   registry: ModelRegistry,
   requested: string,
   cfg: PiAgentConfig,
@@ -502,7 +442,7 @@ export async function resolvePiModelWithDynamicGateway(
   try {
     return resolvePiModel(registry, requested, cfg);
   } catch (err) {
-    registerGatewayModelIfNeeded(registry, requested, cfg);
+    registerCustomEndpointModelIfNeeded(registry, requested, cfg);
     try {
       return resolvePiModel(registry, requested, cfg);
     } catch {
@@ -513,13 +453,16 @@ export async function resolvePiModelWithDynamicGateway(
 
 async function createPiSession(projectRoot: string, cfg: PiAgentConfig): Promise<PiSessionSetup> {
   const agentDir = getAgentDir();
-  // Pin pi offline for remote model-catalog purposes (set-and-leave: pi
-  // sessions run concurrently in this process, so restoring the var
-  // would race). The runtime reads PI_OFFLINE at create time; without
-  // it, internal refreshes may fetch per-provider catalogs from
-  // catalog.earendil.works with no timeout. Static builtin catalogs and
-  // models.json keep working; only the network refresh is disabled.
-  process.env.PI_OFFLINE ??= "1";
+  // Pin pi offline (set-and-leave: pi sessions run concurrently in this
+  // process, so restoring the vars would race). PI_OFFLINE stops catalog
+  // refreshes from catalog.earendil.works and version checks; static
+  // builtin catalogs and models.json keep working. PI_TELEMETRY=0 drops
+  // pi's attribution headers from model requests and disables install
+  // telemetry. Forced, not defaulted: an ambient value must not re-enable
+  // outbound calls.
+  process.env.PI_OFFLINE = "1";
+  process.env.PI_SKIP_VERSION_CHECK = "1";
+  process.env.PI_TELEMETRY = "0";
   // ModelRuntime is pi ≥0.81's canonical model/auth container (it
   // replaced the AuthStorage + ModelRegistry.create pair). Uses the
   // user's auth.json / models.json when present; runtime API keys from
@@ -536,7 +479,7 @@ async function createPiSession(projectRoot: string, cfg: PiAgentConfig): Promise
   configureProviderOverrides(modelRegistry, cfg);
 
   const modelName = cfg.model ?? DEFAULT_MODEL;
-  const model = await resolvePiModelWithDynamicGateway(modelRegistry, modelName, cfg);
+  const model = await resolvePiModelWithCustomEndpoint(modelRegistry, modelName, cfg);
   const settingsManager = SettingsManager.inMemory({
     defaultThinkingLevel: (cfg.thinkingLevel ?? DEFAULT_THINKING_LEVEL) as never,
     compaction: { enabled: false },

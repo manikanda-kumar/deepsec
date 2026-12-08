@@ -11,7 +11,7 @@ packages/
   core/        Types, schemas, plugin contracts, config loader (defineConfig)
   scanner/     Regex matchers + scanning engine
   processor/   AI agent integration (Claude Agent SDK, Codex SDK), enrich, triage, revalidate
-  deepsec/      Publishable package: bundled CLI + the `deepsec/config` sub-export + the @vercel/sandbox executor
+  deepsec/      Publishable package: bundled CLI + the `deepsec/config` sub-export
 e2e/           End-to-end tests
 ```
 

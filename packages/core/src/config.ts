@@ -40,7 +40,7 @@ export interface DeepsecConfig {
   };
   /** Non-secret default model credential route. Secret values stay in env/.env.local. */
   ai?: {
-    mode: "gateway" | "direct" | "custom" | "local";
+    mode: "direct" | "custom" | "local";
     provider: string;
     apiKeyEnv?: string;
     baseUrl?: string;

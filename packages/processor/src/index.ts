@@ -53,14 +53,10 @@ export { CodexAgentSdkPlugin, findCodexSubscriptionHome } from "./agents/codex-s
 export { PiAgentPlugin } from "./agents/pi-sdk.js";
 export { AgentRegistry } from "./agents/registry.js";
 export {
-  attributionHeaders,
   classifyQuotaError,
-  isGatewayBaseUrl,
-  isUsingAiGateway,
   type QuotaAgentHint,
   QuotaExhaustedError,
   type QuotaSource,
-  setAttributionVersion,
 } from "./agents/shared.js";
 export type { AgentPlugin, AgentProgress } from "./agents/types.js";
 export { batchCandidates } from "./batch.js";

@@ -4,7 +4,6 @@ dotenvConfig({ path: ".env.local" });
 dotenvConfig(); // also load .env as fallback
 
 import { getRegistry } from "@deepsec/core";
-import { setAttributionVersion } from "@deepsec/processor";
 import { Command } from "commander";
 import { collectRepeatable } from "./agent-config.js";
 import { enrichCommand } from "./commands/enrich.js";
@@ -15,15 +14,11 @@ import { metricsCommand } from "./commands/metrics.js";
 import { processCommand } from "./commands/process.js";
 import { reportCommand } from "./commands/report.js";
 import { revalidateCommand } from "./commands/revalidate.js";
-import { sandboxAllCommand } from "./commands/sandbox-all.js";
-import { sandboxCommand } from "./commands/sandbox-process.js";
 import { scanCommand } from "./commands/scan.js";
 import { setupCommand } from "./commands/setup.js";
 import { statusCommand } from "./commands/status.js";
 import { triageCommand } from "./commands/triage.js";
 import { loadConfig } from "./load-config.js";
-import { installSandboxOutputCap } from "./output-cap.js";
-import { applyAiGatewayDefaults } from "./preflight.js";
 import { modelRouteFromCli } from "./setup/options.js";
 import {
   formatSetupDocumentationHuman,
@@ -34,8 +29,6 @@ import {
   setupErrorPayload,
 } from "./setup/protocol.js";
 import { getDeepsecVersion } from "./version.js";
-
-installSandboxOutputCap();
 
 const program = new Command();
 
@@ -80,7 +73,7 @@ Quickstart:
   npx deepsec init               install, connect, model, scan, process
 
   See \`deepsec init --help\` and the docs at:
-    https://github.com/vercel/deepsec`,
+    node_modules/deepsec/dist/docs/`,
   );
 
 program
@@ -96,17 +89,20 @@ program
   .option("--model <model>", "Model for repository analysis and processing")
   .option("--model-profile <profile>", "Benchmark profile: best, value, or budget")
   .option("--thinking-level <level>", "Reasoning effort: minimal, low, medium, high, or xhigh")
-  .option("--model-auth <mode>", "Credential route: gateway, direct, custom, or local")
+  .option("--model-auth <mode>", "Credential route: direct, custom, or local")
   .option("--ai-provider <provider>", "Provider for direct/custom credentials")
-  .option("--ai-api-key-env <name>", "Environment variable containing a direct/custom API key")
+  .option(
+    "--ai-api-key-env <name>",
+    "Environment variable containing a direct/custom API key (optional for custom)",
+  )
   .option("--ai-base-url <url>", "Direct/custom provider base URL")
-  .option("--ai-credential-header <name[:scheme]>", "Custom auth header; scheme is bearer or raw")
+  .option(
+    "--ai-credential-header <name[:scheme]>",
+    "Custom auth header (default authorization:bearer); scheme is bearer or raw",
+  )
   .option("--headless", "Never prompt or open an interactive login (automatic without a TTY)")
   .option("--non-interactive", "Legacy alias for --headless")
-  .option("--yes", "Accept deterministic headless defaults and dedicated-project creation")
-  .option("--vercel-team-id <id>", "Vercel team id (non-interactive override)")
-  .option("--vercel-project-id <id>", "Vercel project id (non-interactive override)")
-  .option("--vercel-project-name <name>", "Deterministic dedicated project name override")
+  .option("--yes", "Accept deterministic headless defaults")
   .option("--concurrency <n>", "AI processing batches to run in parallel", parseInt)
   .option(
     "--through <phase>",
@@ -128,10 +124,9 @@ Defaults:
   workspace     .deepsec
   target-root   .              (the codebase you ran init from)
   project id    derived from the target's directory basename
-  model route   Vercel AI Gateway via the exact linked workspace
+  model route   local claude/codex/pi logins unless --model-auth is given
 
-The normal flow also keeps Sandbox credentials in scope, writes INFO.md plus a
-surface inventory, checks scan coverage, safely generates narrow matchers when
+The normal flow verifies model access, writes INFO.md plus a surface inventory, checks scan coverage, safely generates narrow matchers when
 needed, and starts processing. Re-run the command to resume from checkpoints.
 
 Examples:
@@ -143,6 +138,7 @@ Examples:
   $ MY_KEY=... npx deepsec init --agent codex --model-auth direct --ai-provider openai --ai-api-key-env MY_KEY
   $ npx deepsec init --model-auth local       # machine-wide claude/codex logins; no API key
   $ npx deepsec init audits ../my-app         # custom workspace + target
+  $ npx deepsec init --agent pi --model local/glm-5.3-flash --model-auth custom --ai-provider local --ai-base-url http://gpu-host:8000/v1
   $ npx deepsec init .deepsec . --id my-app   # override the auto-derived id`,
   )
   .action(
@@ -167,9 +163,6 @@ Examples:
         headless: opts.headless,
         nonInteractive: opts.nonInteractive,
         yes: opts.yes,
-        teamId: opts.vercelTeamId,
-        vercelProjectId: opts.vercelProjectId,
-        vercelProjectName: opts.vercelProjectName,
         concurrency: opts.concurrency,
         through: opts.through,
         maxCostUsd: opts.maxCostUsd,
@@ -191,17 +184,20 @@ program
   .option("--model <model>", "Model for repository analysis and processing")
   .option("--model-profile <profile>", "Benchmark profile: best, value, or budget")
   .option("--thinking-level <level>", "Reasoning effort: minimal, low, medium, high, or xhigh")
-  .option("--model-auth <mode>", "Credential route: gateway, direct, custom, or local")
+  .option("--model-auth <mode>", "Credential route: direct, custom, or local")
   .option("--ai-provider <provider>", "Provider for direct/custom credentials")
-  .option("--ai-api-key-env <name>", "Environment variable containing a direct/custom API key")
+  .option(
+    "--ai-api-key-env <name>",
+    "Environment variable containing a direct/custom API key (optional for custom)",
+  )
   .option("--ai-base-url <url>", "Direct/custom provider base URL")
-  .option("--ai-credential-header <name[:scheme]>", "Custom auth header; scheme is bearer or raw")
+  .option(
+    "--ai-credential-header <name[:scheme]>",
+    "Custom auth header (default authorization:bearer); scheme is bearer or raw",
+  )
   .option("--headless", "Never prompt or open an interactive login (automatic without a TTY)")
   .option("--non-interactive", "Legacy alias for --headless")
-  .option("--yes", "Accept deterministic headless defaults and dedicated-project creation")
-  .option("--vercel-team-id <id>", "Vercel team id (non-interactive override)")
-  .option("--vercel-project-id <id>", "Vercel project id (non-interactive override)")
-  .option("--vercel-project-name <name>", "Deterministic dedicated project name override")
+  .option("--yes", "Accept deterministic headless defaults")
   .option("--concurrency <n>", "AI processing batches to run in parallel", parseInt)
   .option(
     "--through <phase>",
@@ -262,7 +258,7 @@ program
   )
   .option(
     "--root <path>",
-    "Override the project's root (rare — use only for sandbox runs or one-off scans against a different checkout)",
+    "Override the project's root (rare — use only for one-off scans against a different checkout)",
   )
   .option(
     "--matchers <slugs>",
@@ -303,7 +299,7 @@ program
   )
   .option(
     "--ai-base-url <url>",
-    "Pi: provider base URL override (e.g. a Martian/OpenAI-compatible gateway)",
+    "Pi: provider base URL override (e.g. a self-hosted OpenAI-compatible server)",
   )
   .option("--ai-api-key-env <name>", "Pi: environment variable that holds the provider API key")
   .option(
@@ -329,7 +325,7 @@ program
   .option("--concurrency <n>", "Batches to process in parallel (default: cores - 1)", parseInt)
   .option("--filter <prefix>", "Only process files matching this path prefix")
   .option("--batch-size <n>", "Files per batch (default: 5)", parseInt)
-  .option("--root <path>", "Override rootPath from project.json (for sandbox execution)")
+  .option("--root <path>", "Override rootPath from project.json")
   .option(
     "--manifest <path>",
     "JSON file with array of file paths to process (instead of all pending)",
@@ -386,7 +382,7 @@ program
   )
   .option(
     "--ai-base-url <url>",
-    "Pi: provider base URL override (e.g. a Martian/OpenAI-compatible gateway)",
+    "Pi: provider base URL override (e.g. a self-hosted OpenAI-compatible server)",
   )
   .option("--ai-api-key-env <name>", "Pi: environment variable that holds the provider API key")
   .option(
@@ -413,7 +409,7 @@ program
   .option("--concurrency <n>", "Parallel batches (default: cores - 1)", parseInt)
   .option("--batch-size <n>", "Files per revalidation batch (default: 5)", parseInt)
   .option("--filter <prefix>", "Only revalidate files matching path prefix")
-  .option("--root <path>", "Override rootPath from project.json (for sandbox execution)")
+  .option("--root <path>", "Override rootPath from project.json")
   .option("--manifest <path>", "JSON file with array of file paths to revalidate")
   .option("--only-slugs <csv>", "Only revalidate findings with one of these vulnSlugs")
   .option("--skip-slugs <csv>", "Skip findings with any of these vulnSlugs")
@@ -509,60 +505,6 @@ program
   .option("--min-severity <sev>", "Minimum severity to include (default: LOW)")
   .action(metricsCommand);
 
-const sandboxCmd = program
-  .command("sandbox <command>")
-  .description(
-    "Run a deepsec command on Vercel Sandbox microVMs. Sandbox-level options (--sandboxes, --vcpus, --detach, etc.) are parsed; all other options are passed through to the subcommand.",
-  )
-  .allowUnknownOption()
-  .allowExcessArguments(true)
-  .option(
-    "--project-id <id>",
-    "Project identifier (default: the only project in deepsec.config.ts; required if there are multiple)",
-  )
-  .option("--sandboxes <n>", "Number of parallel sandboxes (default: 1)", parseInt)
-  .option("--vcpus <n>", "vCPUs per sandbox (default: 2, max: 8)", parseInt)
-  .option("--detach", "Launch sandboxes and exit immediately (collect results later)")
-  .option("--run-id <id>", "Run ID for status/collect commands")
-  .option("--snapshot-id <id>", "Restore from existing snapshot")
-  .option("--save-snapshot", "Snapshot after setup for future reuse")
-  .option("--keep-alive", "Don't stop sandboxes after completion")
-  .option("--timeout <ms>", "Sandbox timeout in ms (default: 5 hours)", parseInt)
-  .option(
-    "--spawn-rate <n>",
-    "Max worker sandboxes started per minute, at random points within each slot; 0 starts all at once (default: 10)",
-    parseInt,
-  )
-  .action((subcommand: string, opts: Record<string, unknown>) => {
-    // Commander puts unknown options into .args on the Command object
-    const unknownArgs = sandboxCmd.args.slice(1); // skip the subcommand itself
-    return sandboxCommand(subcommand, { ...opts, args: unknownArgs } as Parameters<
-      typeof sandboxCommand
-    >[1]);
-  });
-
-const sandboxAllCmd = program
-  .command("sandbox-all <command>")
-  .description(
-    "Run a deepsec command across ALL projects on Vercel Sandbox microVMs, allocating sandboxes proportionally",
-  )
-  .allowUnknownOption()
-  .allowExcessArguments(true)
-  .option("--sandboxes <n>", "Total sandboxes to distribute (default: 10)", parseInt)
-  .option("--vcpus <n>", "vCPUs per sandbox (default: auto from concurrency, max: 8)", parseInt)
-  .option("--timeout <ms>", "Sandbox timeout in ms (default: 5 hours)", parseInt)
-  .option(
-    "--spawn-rate <n>",
-    "Max worker sandboxes started per minute across all projects; 0 starts all at once (default: 10)",
-    parseInt,
-  )
-  .action((subcommand: string, opts: Record<string, unknown>) => {
-    const unknownArgs = sandboxAllCmd.args.slice(1);
-    return sandboxAllCommand(subcommand, { ...opts, args: unknownArgs } as Parameters<
-      typeof sandboxAllCommand
-    >[1]);
-  });
-
 /**
  * Surface error messages cleanly. Stack traces are noise for user-facing
  * failures (bad input, missing config, network errors). Set
@@ -594,14 +536,6 @@ process.on("unhandledRejection", printFatal);
 process.on("uncaughtException", printFatal);
 
 async function main() {
-  // Stamp the running CLI version into the AI Gateway App Attribution
-  // title (x-title: deepsec/<version>) before any agent is constructed.
-  setAttributionVersion(getDeepsecVersion());
-  // Expand AI_GATEWAY_API_KEY (or fall back to a Vercel OIDC token) into
-  // the per-SDK env vars before any command handler instantiates an agent.
-  // Must run before loadConfig in case the user's deepsec.config.ts reads
-  // these vars at module load.
-  await applyAiGatewayDefaults();
   await loadConfig();
   // Plugins may register their own subcommands.
   for (const register of getRegistry().commands) {

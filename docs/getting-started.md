@@ -19,16 +19,17 @@ the other `npx deepsec init` commands on this page.
 
 The command asks you two things, then does the rest on its own:
 
-1. **Which model to use.** You'll see a short list of recommended
-   model and reasoning-level combinations, each with its score on the
-   DeepSecBench benchmark and its cost relative to the cheapest option.
-   Pick one, or choose the last option to type in any model of your own.
-2. **How to pay for model calls.** The default routes through Vercel AI
-   Gateway — deepsec logs you in to Vercel if needed and sets up a small
-   dedicated project to hold credentials (nothing billable is created
-   during setup). If you'd rather use your own OpenAI or Anthropic API
-   key, no Vercel account is needed — see
-   [Using your own API key](#using-your-own-api-key).
+1. **How to reach a model.** The default is a self-hosted
+   OpenAI-compatible endpoint: you enter its base URL, a provider label,
+   and, if the server needs one, the environment variable that holds its
+   key. You can instead use your own OpenAI or Anthropic key, or an
+   existing `claude`/`codex` login. See
+   [Using a self-hosted model](#using-a-self-hosted-model).
+2. **Which model to use.** For a self-hosted endpoint, type the model as
+   `<provider>/<served-model-name>`, such as `local/glm-5.3-flash`. For
+   the other routes, you'll see a short list of recommended combinations
+   with scores from a bundled DeepSecBench snapshot, or you can type any
+   model of your own.
 
 After that, deepsec works unattended. It creates a `.deepsec/` folder next
 to your code (this is the only thing it adds to your repository), studies
@@ -129,9 +130,29 @@ pnpm deepsec export --format md-dir --out ./findings
 expensive AI stage. All of these resume cleanly if interrupted, and
 re-running them only looks at work that isn't done yet.
 
+## Using a self-hosted model
+
+deepsec's Pi backend works with any server that implements OpenAI chat
+completions with tool calling, such as vLLM, SGLang, llama.cpp, or Ollama.
+For GLM 5.3 Flash served at `http://gpu-host:8000/v1`:
+
+```bash
+npx deepsec init \
+  --agent pi \
+  --model local/glm-5.3-flash \
+  --model-auth custom \
+  --ai-provider local \
+  --ai-base-url http://gpu-host:8000/v1
+```
+
+Setup checks the endpoint with one `GET /v1/models` request and saves the
+route, so later `process` and `revalidate` runs reach the same server
+without extra flags. If the server needs a key, add
+`--ai-api-key-env <NAME>`. See [model-access](model-access.md) for headers
+and troubleshooting.
+
 ## Using your own API key
 
-You don't need a Vercel account to use deepsec with your own API key.
 To use your own OpenAI key:
 
 ```bash
@@ -145,8 +166,8 @@ MY_OPENAI_KEY=... npx deepsec init \
 For Anthropic, use `--agent claude --ai-provider anthropic`. Deepsec
 stores only the *name* of the environment variable, never the key itself.
 Export the variable again for later commands, or put it in
-`.deepsec/.env.local`. See [vercel-setup](vercel-setup.md) for other
-providers and the full credential reference.
+`.deepsec/.env.local`. See [model-access](model-access.md) for the full
+credential reference.
 
 ## Using local subscriptions
 
@@ -158,17 +179,15 @@ the interactive model-access prompt, or pass the flag directly:
 npx deepsec init --model-auth local
 ```
 
-Deepsec then configures nothing for model access: no API key, no gateway
-token, no environment variables. Later commands (`process`,
+Deepsec then configures nothing for model access: no API key and no
+environment variables. Later commands (`process`,
 `revalidate`, `triage`) skip their credential checks and rely on the
 machine-wide login — if it's missing, the agent SDK itself reports a
 clear error on first use.
 
-Two caveats: the login must exist for the harness you actually run
-(`claude` for `--agent claude`, a logged-in `codex` for `--agent codex`),
-and `sandbox` commands still need a real API token
-(`AI_GATEWAY_API_KEY`), because a machine-local login can't be brokered
-into an isolated sandbox.
+The login must exist for the harness you actually run (`claude` for
+`--agent claude`, a logged-in `codex` for `--agent codex`). This route
+sends model traffic to that vendor's API.
 
 ## Scaffold only
 
@@ -181,7 +200,7 @@ npx deepsec init --scaffold-only
 This writes the `.deepsec/` skeleton — `deepsec.config.ts`,
 `package.json`, `README.md`, `AGENTS.md`, `.gitignore`, and
 `data/<project>/{INFO.md,SETUP.md,project.json}` for the first project —
-and stops. It does not install dependencies, log in to Vercel, pick a
+and stops. It does not install dependencies, pick a
 model, scan, or start AI processing.
 
 Use it when you want to review or commit the scaffold before anything
@@ -209,16 +228,9 @@ Setup writes two things you may want to review:
 Treat deepsec like a coding agent: during setup it reads your source code
 with an AI agent that authenticates to your model provider. Only run it on
 code you trust at that level. For scanning untrusted pull requests, use
-the guarded CI patterns in [reviewing-changes](reviewing-changes.md),
-or run the work in isolated cloud sandboxes (this part does use a Vercel
-account, since the sandboxes run on Vercel):
-
-```bash
-pnpm deepsec sandbox process --project-id my-app --sandboxes 10 --concurrency 4
-```
-
-Sandboxes never see your real model credentials. The host machine keeps
-them and injects them only at the model provider's servers.
+the guarded CI patterns in [reviewing-changes](reviewing-changes.md), and
+run deepsec in a container or VM whose outbound traffic is limited to your
+model server.
 
 ## Running from CI or an agent
 
@@ -233,19 +245,15 @@ npx deepsec init --plan --output json
 npx deepsec init --yes --model-profile value --output jsonl
 ```
 
-`--model-profile` picks the model for you: `best` (highest benchmark
-score), `value` (best score at reasonable cost), or `budget` (cheapest).
+`--model-profile` picks a hosted model for you from the bundled benchmark
+snapshot: `best` (highest score), `value` (best score at reasonable cost),
+or `budget` (cheapest). For a self-hosted endpoint, pass `--model` and the
+`--model-auth custom` flags instead.
 
 Exit code 2 means deepsec needs input it couldn't get headlessly (for
-example a Vercel login) — the JSON output says exactly what to do and how
+example a model choice) — the JSON output says exactly what to do and how
 to resume. Exit code 3 means a cost or duration limit was reached; re-run
-the same command to continue. In CI, a gateway-routed setup can
-authenticate with explicit values instead of a login:
-
-```bash
-VERCEL_TOKEN=... VERCEL_TEAM_ID=team_... VERCEL_PROJECT_ID=prj_... \
-npx deepsec init --headless
-```
+the same command to continue.
 
 Coding agents should read the docs deepsec installs into the workspace,
 which always match the installed version: start with
@@ -271,6 +279,6 @@ everyday commands.
   environment configuration.
 - [writing-matchers](writing-matchers.md) — improving scan coverage
   with your own matchers.
-- [vercel-setup](vercel-setup.md) — credentials, CI setups, and
-  troubleshooting the Vercel connection.
+- [model-access](model-access.md) — self-hosted models, credentials,
+  and troubleshooting model access.
 - [architecture](architecture.md) — how the pipeline works internally.

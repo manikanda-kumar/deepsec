@@ -15,7 +15,6 @@ const external = [
   "@earendil-works/pi-coding-agent",
   "@openai/codex",
   "@openai/codex-sdk",
-  "@vercel/sandbox",
   "jiti",
 ];
 
@@ -95,15 +94,6 @@ cpSync(resolve(repoRoot, "samples"), resolve(distDir, "samples"), {
   filter: (src) => !/(^|\/)data(\/|$)/.test(src) && !/(^|\/)node_modules(\/|$)/.test(src),
 });
 
-// The request-proxy is a standalone .mjs that runs on the sandbox worker
-// (not bundled into cli.mjs — it executes in its own node process). Ship it
-// verbatim so installed-mode workers can spawn it from node_modules/deepsec/.
-mkdirSync(resolve(distDir, "sandbox"), { recursive: true });
-cpSync(
-  resolve(__dirname, "src/sandbox/request-proxy.mjs"),
-  resolve(distDir, "sandbox/request-proxy.mjs"),
-);
-
 // README.md, LICENSE, and NOTICE live at the workspace root for repo
 // browsing. `files` in package.json names them at the package root, so
 // stage them here.
@@ -114,7 +104,6 @@ cpSync(resolve(repoRoot, "NOTICE"), resolve(__dirname, "NOTICE"));
 console.log("\nBundle complete:");
 console.log("  dist/cli.mjs");
 console.log("  dist/config.mjs");
-console.log("  dist/sandbox/request-proxy.mjs");
 console.log("  dist/docs/");
 console.log("  dist/samples/");
 console.log("  README.md");

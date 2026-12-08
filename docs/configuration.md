@@ -11,7 +11,7 @@ import { defineConfig } from "deepsec/config";
 import myPlugin from "@my-org/deepsec-plugin-foo";
 
 export default defineConfig({
-  ai: { mode: "gateway", provider: "vercel" },
+  ai: { mode: "custom", provider: "local", baseUrl: "http://gpu-host:8000/v1" },
   projects: [
     { id: "my-app", root: "../my-app" },
     { id: "service", root: "../service", githubUrl: "https://github.com/me/service/blob/main" },
@@ -44,8 +44,11 @@ One-shot setup persists how later AI commands should find their credential,
 never the credential value itself.
 
 ```ts
-// Default: linked-project OIDC or AI_GATEWAY_API_KEY
-ai: { mode: "gateway", provider: "vercel" }
+// Default: machine-wide claude/codex/pi login, no credential
+ai: { mode: "local", provider: "local" }
+
+// Self-hosted OpenAI-compatible server (Pi only); keyless
+ai: { mode: "custom", provider: "local", baseUrl: "http://gpu-host:8000/v1" }
 
 // User-owned OpenAI key; MY_OPENAI_KEY must exist at runtime
 ai: {
@@ -55,7 +58,7 @@ ai: {
   baseUrl: "https://api.openai.com/v1",
 }
 
-// Pi-only custom provider
+// Pi-only custom provider with a key in a non-default header
 ai: {
   mode: "custom",
   provider: "martian",
@@ -65,7 +68,7 @@ ai: {
 }
 ```
 
-`process`, `revalidate`, `setup`, and Sandbox orchestration resolve this
+`process`, `revalidate`, and `setup` resolve this
 route in each fresh process. Explicit per-command Pi provider flags take
 precedence. Run `deepsec setup --model-auth …` to change and verify the route
 instead of hand-editing it.
@@ -149,34 +152,21 @@ on the project declaration if both are present.
 deepsec reads these from `.env.local` (loaded automatically by the CLI) or
 from the process environment.
 
-### Platform authentication
-
-Normal initialization manages these automatically. Non-interactive setup
-requires the complete access-token triple.
-
-| Var | Purpose |
-|---|---|
-| `VERCEL_OIDC_TOKEN` | Interactive linked-project credential used by Gateway and Sandbox. Stored in `.env.local` by setup. |
-| `VERCEL_TOKEN` | Non-interactive Vercel access token. |
-| `VERCEL_TEAM_ID` | Non-interactive team paired with `VERCEL_TOKEN`. |
-| `VERCEL_PROJECT_ID` | Non-interactive project paired with `VERCEL_TOKEN`. |
-
 ### Model authentication
 
 | Var | Used by | Purpose |
 |---|---|---|
-| `AI_GATEWAY_API_KEY` | Gateway route | Optional long-lived alternative to linked-project OIDC. Expanded for the selected agent. |
-| `ANTHROPIC_AUTH_TOKEN` | `process`, `revalidate`, `triage` (Claude backend) | API token for the Claude Agent SDK. AI Gateway-issued or Anthropic-issued. Set this if you don't use `AI_GATEWAY_API_KEY`. |
-| `ANTHROPIC_BASE_URL` | same | Default (when `AI_GATEWAY_API_KEY` is set): `https://ai-gateway.vercel.sh`. Set to `https://api.anthropic.com` for direct Anthropic. |
+| `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` | `process`, `revalidate`, `triage` (Claude backend) | API key or bearer token for the Claude Agent SDK. |
+| `ANTHROPIC_BASE_URL` | same | Anthropic-compatible endpoint, such as an internal proxy. |
 | `<ai.apiKeyEnv>` | Direct/custom route | User-chosen variable containing the provider credential. The name is stored in config; the value comes from `.env.local` or the process. |
 
 ### Optional
 
 | Var | Used by | Purpose |
 |---|---|---|
-| `OPENAI_API_KEY` | `--agent codex`, `--agent pi --model openai/...` | Codex SDK token or Pi OpenAI-provider token. Unset is fine if `AI_GATEWAY_API_KEY` is set. |
-| `OPENAI_BASE_URL` | `--agent codex` | Default (when `AI_GATEWAY_API_KEY` is set): `https://ai-gateway.vercel.sh/v1`. |
-| `PI_CODING_AGENT_DIR` | `--agent pi` | Optional Pi config/auth directory. Defaults to `~/.pi/agent`; local non-sandbox runs can reuse `auth.json` there. |
+| `OPENAI_API_KEY` | `--agent codex`, `--agent pi --model openai/...` | Codex SDK token or Pi OpenAI-provider token. |
+| `OPENAI_BASE_URL` | `--agent codex` | OpenAI Responses-compatible endpoint, such as an internal proxy. |
+| `PI_CODING_AGENT_DIR` | `--agent pi` | Optional Pi config/auth directory. Defaults to `~/.pi/agent`; runs can reuse `auth.json` there. |
 | `DEEPSEC_AGENT_DEBUG` | both backends | Set to `1` to enable verbose agent logging. |
 | `DEEPSEC_DATA_ROOT` | core | Override the data directory location. Equivalent to `dataDir` in config. |
 | `DEEPSEC_CONTENT_FILTER_PAUSE_MS` | `process`, `revalidate` | Pause before new batches and retries start after a provider content filter blocks a turn. Default `30000`. Each further block within 10 minutes doubles the pause, and the actual pause varies by ±25%. |

@@ -1,16 +1,8 @@
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import type { ModelProfile } from "../auth/model-picker.js";
 import { resolveModelProfile } from "../auth/model-picker.js";
 import type { ModelRoute } from "../auth/model-route.js";
-import {
-  type RunVercelCli,
-  readWorkspaceLink,
-  runPinnedVercelCli,
-  vercelAuthRecoveryActions,
-} from "../auth/vercel-link.js";
-import { loadEnvFile } from "../env-file.js";
 import { listRepositoryFiles, setupRepositoryIgnoreGlobs } from "./fingerprint.js";
 import type { SupportedPackageManager } from "./install.js";
 import {
@@ -26,12 +18,6 @@ export interface SetupPlan {
   repository: { id: string; root: string; files: number };
   workspace: { path: string; exists: boolean; resumable: boolean };
   install: { required: boolean; packageManager: SupportedPackageManager };
-  vercel: {
-    action: "reuse-link" | "use-token-triple" | "discover-cli";
-    link?: { teamId: string; projectId: string };
-    credentialSources: string[];
-    deterministicProjectName: string;
-  };
   model?: {
     profile?: ModelProfile;
     agent: string;
@@ -39,7 +25,6 @@ export interface SetupPlan {
     thinkingLevel?: string;
     score?: number;
     relativePrice?: number;
-    benchmarkData?: "live" | "cached";
   };
   phases: string[];
   missingInputs: string[];
@@ -68,46 +53,13 @@ export async function buildSetupPlan(options: {
   agent?: string;
   thinkingLevel?: string;
   yes?: boolean;
-  teamId?: string;
-  vercelProjectId?: string;
-  deterministicProjectName: string;
-  env?: NodeJS.ProcessEnv;
-  runCli?: RunVercelCli;
 }): Promise<SetupPlan> {
   const workspaceDir = path.resolve(options.workspaceDir);
   setSetupDocumentationWorkspace(workspaceDir);
   const projectRoot = path.resolve(options.projectRoot);
-  const env = { ...(options.env ?? process.env) };
-  await loadEnvFile(path.join(workspaceDir, ".env.local"), env);
-  const link = await readWorkspaceLink(workspaceDir);
-  const tokenTriple = Boolean(
-    env.VERCEL_TOKEN &&
-      (options.teamId ?? env.VERCEL_TEAM_ID) &&
-      (options.vercelProjectId ?? env.VERCEL_PROJECT_ID),
-  );
-  const linkCredential = Boolean(link && (env.VERCEL_OIDC_TOKEN || env.VERCEL_TOKEN));
-  let cliAuthenticated = false;
-  if (!linkCredential && !tokenTriple) {
-    // `npx` fails in a target repo whose `devEngines.packageManager` is not npm.
-    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "deepsec-vercel-"));
-    try {
-      cliAuthenticated =
-        (await (options.runCli ?? runPinnedVercelCli)(["whoami"], cwd)).exitCode === 0;
-    } catch {
-    } finally {
-      fs.rmSync(cwd, { recursive: true, force: true });
-    }
-  }
   const missingInputs: string[] = [];
   const suggestedArgs: string[] = [];
   const actions: SetupAction[] = [];
-  if (!linkCredential && !tokenTriple && !cliAuthenticated) {
-    missingInputs.push("vercel.authentication");
-    actions.push(...vercelAuthRecoveryActions(workspaceDir, link !== null));
-  } else if (!link && !tokenTriple && !options.vercelProjectId && !options.yes) {
-    missingInputs.push("vercel.projectCreationApproval");
-    suggestedArgs.push("--yes");
-  }
 
   let model: SetupPlan["model"];
   if (options.model) {
@@ -120,7 +72,7 @@ export async function buildSetupPlan(options: {
     const profile = options.modelProfile ?? "best";
     const selected = await resolveModelProfile({
       profile,
-      route: options.modelRoute ?? { mode: "gateway", provider: "vercel" },
+      route: options.modelRoute ?? { mode: "local", provider: "local" },
       agent: options.agent,
     });
     model = {
@@ -130,7 +82,6 @@ export async function buildSetupPlan(options: {
       thinkingLevel: selected.thinkingLevel,
       score: selected.score,
       relativePrice: selected.relativePrice,
-      benchmarkData: selected.live ? "live" : "cached",
     };
   } else {
     missingInputs.push("model.profile");
@@ -159,21 +110,11 @@ export async function buildSetupPlan(options: {
       required: !fs.existsSync(path.join(workspaceDir, "node_modules", "deepsec")),
       packageManager: plannedPackageManager(projectRoot, options.packageManager),
     },
-    vercel: {
-      action: linkCredential ? "reuse-link" : tokenTriple ? "use-token-triple" : "discover-cli",
-      ...(link ? { link: { teamId: link.orgId, projectId: link.projectId } } : {}),
-      credentialSources: [
-        ...(env.VERCEL_OIDC_TOKEN ? ["oidc"] : []),
-        ...(env.VERCEL_TOKEN ? ["access-token"] : []),
-        ...(cliAuthenticated ? ["vercel-cli-authenticated"] : ["vercel-cli"]),
-      ],
-      deterministicProjectName: options.deterministicProjectName,
-    },
     model,
     phases: [
       "workspace",
       "install",
-      "vercel-and-model-access",
+      "model-access",
       "threat-model",
       "baseline-scan",
       "coverage",

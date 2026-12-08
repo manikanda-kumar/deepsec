@@ -12,13 +12,12 @@ deepsec talks to LLMs through interchangeable agent backends:
 | `pi`                        | `zai/glm-5.2`        | `process`, `revalidate` |
 | `claude` (triage)           | `claude-sonnet-4-6`   | `triage` (Claude-only)       |
 
-Interactive one-shot setup recommends five benchmark-backed combinations:
-GPT-5.6 Sol, Claude Opus 5, Kimi K3, Grok 4.5, and the current DeepSeek entry.
-Deepsec fetches the latest score, reasoning level, harness, and total run cost
-from [DeepSecBench](https://vercel.com/ai-gateway/leaderboards/deepsecbench/results.json),
-then displays cost relative to the cheapest recommendation. A bundled snapshot
-keeps onboarding usable offline and is visibly marked as cached. You can also
-paste any custom model slug.
+For hosted routes, interactive setup recommends five benchmark-backed
+combinations: GPT-5.6 Sol, Claude Opus 5, Kimi K3, Grok 4.5, and the DeepSeek
+entry. Scores, reasoning levels, and relative costs come from a DeepSecBench
+snapshot bundled with deepsec; nothing is fetched. You can also paste any
+custom model slug. A self-hosted route skips the recommendations and asks for
+the slug directly.
 
 Choose the backend/model non-interactively so repository analysis and the
 first processing pass use the same pair:
@@ -40,20 +39,18 @@ npx deepsec init --yes --model-profile value --output jsonl
 ```
 
 Direct OpenAI and Anthropic credentials automatically restrict profiles to a
-compatible Codex or Claude harness; custom routes restrict them to Pi.
+compatible Codex or Claude harness. Profiles name hosted models, so a custom
+(self-hosted) route rejects them; pass `--model` instead.
 
-The built-in backends work with Vercel AI Gateway through the linked
-workspace's OIDC credential. The model credential route is independent of the
-Vercel/Sandbox project link and is persisted as non-secret `ai` config. Direct
-OpenAI/Anthropic and custom Pi routes are documented in
-[vercel-setup](vercel-setup.md).
+The model route is persisted as non-secret `ai` config. Self-hosted,
+direct-provider, and local routes are documented in
+[model-access](model-access.md).
 
 There is also a `local` route (`--model-auth local`, or "Use local
 subscriptions" in the interactive prompt) for machines where the `claude` or
 `codex` CLI is already logged in. It configures no credential at all and
 disables the env-var preflight checks — the machine-wide login is used
-directly. Sandbox commands are the exception: they must broker a real token,
-so they still require `AI_GATEWAY_API_KEY` (or an equivalent key).
+directly.
 
 ## CLI selection
 
@@ -70,10 +67,14 @@ pnpm deepsec process --project-id my-app --agent codex
 # Codex backend, specific model:
 pnpm deepsec process --project-id my-app --agent codex --model gpt-5.4
 
-# Pi backend through Vercel AI Gateway, default model:
+# Pi against a self-hosted OpenAI-compatible server:
+pnpm deepsec process --project-id my-app --agent pi --model local/glm-5.3-flash \
+  --ai-provider local --ai-base-url http://gpu-host:8000/v1
+
+# Pi backend, default model:
 pnpm deepsec process --project-id my-app --agent pi
 
-# Pi with an AI SDK / AI Gateway style model id:
+# Pi with a provider/model id from Pi's catalog:
 pnpm deepsec process --project-id my-app --agent pi --model zai/glm-5.2
 
 # Triage uses Claude; pass a cheaper model if you want:
@@ -111,12 +112,6 @@ It applies to the main investigation/revalidation runs only.
 Special-purpose follow-up calls (the refusal report, JSON repair) keep
 their own fixed, cheap settings regardless of the flag.
 
-Like other subcommand flags, it passes through sandbox mode unchanged:
-
-```bash
-pnpm deepsec sandbox process --project-id my-app --sandboxes 30 --thinking-level high
-```
-
 ## Cyber access programs
 
 If your ChatGPT account is enrolled in an OpenAI Cyber access program such as
@@ -141,10 +136,8 @@ The flag requires the Codex backend and a logged-in `codex` CLI (the `local`
 route). Deepsec rejects the flag with `--agent claude` or `--agent pi`, and
 it ignores the config value when another backend runs. Codex only accepts
 the program on OpenAI's built-in provider. When `OPENAI_API_KEY` or
-`ANTHROPIC_AUTH_TOKEN` routes Codex through AI Gateway, deepsec rejects the
-flag and ignores the config value with a warning. Sandbox workers always use
-AI Gateway, so `sandbox` and `sandbox-all` reject the flag before they
-provision anything.
+`ANTHROPIC_AUTH_TOKEN` routes Codex through a custom provider, deepsec rejects
+the flag and ignores the config value with a warning.
 
 Deepsec runs Codex with a temporary `CODEX_HOME`, so the Daybreak toggle in
 the Codex desktop app doesn't carry over. Set the program explicitly.
@@ -175,31 +168,20 @@ follow-up reinvestigation passes.
 
 Pi uses `@earendil-works/pi-coding-agent` with read-only tools
 (`read`, `grep`, `find`, `ls`) and the same deepsec prompt/schema as the
-other backends. Its default model is GLM 5.2 through Vercel AI Gateway:
+other backends. It is the backend for self-hosted OpenAI-compatible models.
+Select and persist a custom route during setup:
 
 ```bash
-AI_GATEWAY_API_KEY=vck_...
-pnpm deepsec process --project-id my-app --agent pi
-```
-
-Normal setup pulls and uses the exact linked workspace's OIDC credential.
-
-For OpenAI-compatible gateways such as Martian, select and persist a custom
-route during setup:
-
-```bash
-MARTIAN_API_KEY=...
 pnpm deepsec setup --project-id my-app \
   --agent pi \
-  --model openai/gpt-5.5 \
+  --model local/glm-5.3-flash \
   --model-auth custom \
-  --ai-provider martian \
-  --ai-base-url https://api.withmartian.com/v1 \
-  --ai-api-key-env MARTIAN_API_KEY \
-  --ai-credential-header authorization:bearer
+  --ai-provider local \
+  --ai-base-url http://gpu-host:8000/v1
 ```
 
-Later `process`, `revalidate`, and Sandbox commands resolve the persisted
+Add `--ai-api-key-env <NAME>` when the server needs a key. Later `process`
+and `revalidate` commands resolve the persisted
 route. Per-command `--ai-provider`, `--ai-base-url`, `--ai-api-key-env`, and
 repeatable `--ai-header name=value` remain available as Pi runtime overrides.
 
@@ -248,7 +230,7 @@ rest of deepsec stays unchanged:
 ```bash
 pnpm deepsec process --project-id my-app --model anthropic-mythos-1
 pnpm deepsec process --project-id my-app --agent codex --model gpt-6
-pnpm deepsec process --project-id my-app --agent pi --model vercel-ai-gateway/openai/gpt-6
+pnpm deepsec process --project-id my-app --agent pi --model local/next-open-weight-model
 ```
 
 Two small integration points:

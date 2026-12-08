@@ -13,7 +13,7 @@ From the codebase's repo root:
 npx deepsec init
 ```
 
-This installs the isolated workspace, links and verifies Vercel Sandbox,
+This installs the isolated workspace, verifies model access,
 creates the project threat model, checks scan coverage, generates safe
 project-specific matchers when needed, and processes candidates. Re-run it
 to resume, or use `pnpm deepsec setup` from inside `.deepsec/`.
@@ -55,8 +55,8 @@ run from inside it are unaffected.
 ### `.gitignore` policy
 
 The scaffold keeps `INFO.md`, `SETUP.md`, `deepsec.config.ts`, and
-`generated-matchers.ts` trackable. It ignores credentials/project-link files
-and reproducible state (`.env.local`, `.vercel/`, `data/*/setup/`,
+`generated-matchers.ts` trackable. It ignores credential files
+and reproducible state (`.env.local`, `data/*/setup/`,
 `data/*/files/`, `data/*/runs/`, and reports).
 
 ## How much does it cost?
@@ -89,21 +89,18 @@ Mix them. Run Claude first, then re-process unconvincing findings with
 `--agent codex --reinvestigate` for a second opinion. Findings dedupe
 across agents.
 
-## Should I use Gateway or my own provider key?
+## Can I use a self-hosted model?
 
-Either works. The project link is always created because it also authorizes
-Sandbox; the model route is independent. Gateway is the default and uses
-linked-project OIDC. A direct route names your own OpenAI/Anthropic variable,
-and a custom Pi route can declare an HTTPS endpoint and auth header.
+Yes. Point the Pi backend at any OpenAI-compatible server with tool calling:
 
 ```bash
-MY_ANTHROPIC_KEY=... npx deepsec init \
-  --agent claude --model-auth direct \
-  --ai-provider anthropic --ai-api-key-env MY_ANTHROPIC_KEY
+npx deepsec init --agent pi --model local/glm-5.3-flash \
+  --model-auth custom --ai-provider local --ai-base-url http://gpu-host:8000/v1
 ```
 
-See [vercel-setup](vercel-setup.md) for route persistence, headless
-project credentials, and host-side Sandbox credential brokering.
+You can also use your own OpenAI/Anthropic key (`--model-auth direct`) or an
+existing `claude`/`codex` login (`--model-auth local`). See
+[model-access](model-access.md) for headers, keys, and troubleshooting.
 
 ## How accurate is it? What's the FP rate?
 
@@ -115,31 +112,15 @@ Two things help most:
 2. **Review setup's `INFO.md` and surface inventory.** Correct auth primitives
    and representative files improve both prompts and coverage decisions.
 
-## When should I use sandbox mode?
-
-`deepsec sandbox process` fans work across [Vercel Sandbox][sb] microVMs
-in parallel. Worth it when:
-
-- The repo is large enough that local concurrency saturates your laptop.
-- You want results in under an hour on a 5k+ file repo.
-- You're running this as a scheduled job in CI/CD.
-
-Otherwise local execution is simpler. Normal initialization already creates
-the exact project link and keeps Sandbox-capable credentials in scope, so
-switching later requires no additional onboarding. It does not create a
-billable Sandbox until you explicitly run a Sandbox command.
-
-[sb]: https://vercel.com/docs/sandbox
-
 ## What happens to my code? Is it sent anywhere?
 
 The AI agents read source code from your local repo and send relevant
 snippets to the configured LLM provider as part of investigation
-prompts. With Vercel AI Gateway, the gateway has zero data retention;
-prompts aren't stored. With direct Anthropic, see Anthropic's data
-retention policy.
+prompts. With a self-hosted model, nothing leaves your network. With a
+direct provider, see that provider's data retention policy.
 
-deepsec itself doesn't phone home or report telemetry. The `data/<id>/`
+deepsec itself doesn't phone home or report telemetry, and it turns off the
+telemetry and update checks of the agent runtimes it drives. The `data/<id>/`
 directory stays on your machine unless you explicitly export it.
 
 ## Can I run this in CI?

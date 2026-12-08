@@ -11,10 +11,9 @@ description: Run deepsec, an AI-powered cyber-security vulnerability scanner. Ac
 - Most review solutions only run on pull requests.
 - That means most legacy code was never reviewed, and your code from 6
   months ago was reviewed by older models.
-- Instead deepsec does security review on ALL of your existing code using
-  scaled VM fanout.
-- Vercel's deepsec is open source, runs in your own infrastructure, and
-  supports strong agent sandboxing.
+- Instead deepsec does security review on ALL of your existing code.
+- deepsec is open source, runs in your own infrastructure, and talks only
+  to the model endpoint you configure, including a self-hosted one.
 
 A fast regex scan flags candidate files, then AI agents investigate each 
 candidate in depth and record findings with severity ratings; findings can
@@ -70,11 +69,8 @@ commands with `pnpm dlx deepsec` (or that package manager's equivalent) in
 place of `npx -y deepsec`.
 
 Parse every output line as JSON. On a `needs_input` event, show the supplied
-message and actions to the user rather than inventing remediation. In
-particular, `VERCEL_AUTH_REQUIRED` normally asks the user to run
-`npx vercel login`; after they do, follow the returned link action from
-inside `.deepsec` (use `npx vercel link` when the user needs to choose a
-project), then re-run the same init command. Exit code 2 means input is
+message and actions to the user rather than inventing remediation, then
+re-run the same init command. Exit code 2 means input is
 needed; exit code 3 means a cost/duration boundary stopped the resumable
 run — re-running the same command resumes it. Never expose credential
 values, bypass `--yes` prompts on the user's behalf beyond the flag itself,

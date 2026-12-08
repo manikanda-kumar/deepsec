@@ -9,7 +9,6 @@ import {
 } from "../auth/model-picker.js";
 import type { ModelRoute } from "../auth/model-route.js";
 import { promptForModelRoute } from "../auth/model-route-prompt.js";
-import { ensureVercelLink, readWorkspaceLink } from "../auth/vercel-link.js";
 import { BOLD, CYAN, DIM, GREEN, RESET, YELLOW } from "../formatters.js";
 import { requireExistingDir } from "../require-dir.js";
 import { validateProjectId } from "../resolve-project-id.js";
@@ -18,9 +17,8 @@ import type { SupportedPackageManager } from "../setup/install.js";
 import { shouldUseHeadlessMode } from "../setup/interaction.js";
 import { acquireSetupLock } from "../setup/lock.js";
 import { runSetupNextStep, type SetupNextStep } from "../setup/next-step.js";
-import { persistedModelRoute, recordInitialModelRoute } from "../setup/persisted-route.js";
+import { recordInitialModelRoute } from "../setup/persisted-route.js";
 import { buildSetupPlan } from "../setup/plan.js";
-import { deterministicVercelProjectName } from "../setup/project-name.js";
 import {
   parseSetupOutputMode,
   type SetupOutputMode,
@@ -49,9 +47,6 @@ export interface InitOpts {
   headless?: boolean;
   nonInteractive?: boolean;
   yes?: boolean;
-  teamId?: string;
-  vercelProjectId?: string;
-  vercelProjectName?: string;
   concurrency?: number;
   noTui?: boolean;
   output?: SetupOutputMode | string;
@@ -89,10 +84,6 @@ export async function initCommand(opts: InitOpts) {
       agent: opts.agent,
       thinkingLevel: opts.thinkingLevel,
       yes: opts.yes,
-      teamId: opts.teamId,
-      vercelProjectId: opts.vercelProjectId,
-      deterministicProjectName:
-        opts.vercelProjectName ?? deterministicVercelProjectName(projectId, targetAbs),
     });
     console.log(JSON.stringify(plan, null, outputMode === "jsonl" ? undefined : 2));
     return;
@@ -220,7 +211,7 @@ export async function initCommand(opts: InitOpts) {
     recordInitialModelRoute(workspaceDir, modelRoute);
     if (!model && !resuming && !headless && process.stdin.isTTY && process.stdout.isTTY) {
       const choice = await promptForModelSelection({
-        route: modelRoute ?? { mode: "gateway", provider: "vercel" },
+        route: modelRoute ?? { mode: "local", provider: "local" },
         agent,
       });
       agent = choice.agent;
@@ -256,37 +247,12 @@ export async function initCommand(opts: InitOpts) {
       }
       const choice = await resolveModelProfile({
         profile: profile ?? "best",
-        route: modelRoute ?? { mode: "gateway", provider: "vercel" },
+        route: modelRoute ?? { mode: "local", provider: "local" },
         agent,
       });
       agent = choice.agent;
       model = choice.model;
       thinkingLevel = choice.thinkingLevel;
-    }
-    // Complete interactive project selection before Ink ever takes ownership
-    // of the terminal. Besides producing a cleaner onboarding sequence, this
-    // avoids transferring stdin between two independent prompt runtimes.
-    //
-    // A local-subscription route needs no platform link, so skip it rather
-    // than prompt for the Vercel login the user just declined. On resume the
-    // route comes from the login checkpoint, or from the generated config when
-    // setup was interrupted before login; the prompt above is first-run only.
-    const linkRoute = modelRoute ?? persistedModelRoute(workspaceDir, registered.id);
-    if (
-      linkRoute?.mode !== "local" &&
-      !headless &&
-      process.stdin.isTTY &&
-      process.stdout.isTTY &&
-      !(await readWorkspaceLink(workspaceDir))
-    ) {
-      await ensureVercelLink({
-        workspaceDir,
-        interactive: true,
-        env: process.env,
-        teamId: opts.teamId,
-        projectId: opts.vercelProjectId,
-        onLog: (message) => console.log(message),
-      });
     }
     const releaseSetupLock = acquireSetupLock(workspaceDir);
     const abortController = new AbortController();
@@ -322,11 +288,6 @@ export async function initCommand(opts: InitOpts) {
         packageManager: opts.packageManager,
         skipInstall: opts.skipInstall,
         nonInteractive: headless,
-        teamId: opts.teamId,
-        vercelProjectId: opts.vercelProjectId,
-        allowProjectCreate: opts.yes,
-        vercelProjectName:
-          opts.vercelProjectName ?? deterministicVercelProjectName(registered.id, targetAbs),
         concurrency: opts.concurrency,
         through: opts.through,
         maxCostUsd: opts.maxCostUsd,
@@ -371,7 +332,7 @@ export async function initCommand(opts: InitOpts) {
   if (wsRel !== ".") console.log(`  cd ${wsRel}`);
   console.log(`  pnpm install                          ${DIM}# installs deepsec${RESET}`);
   console.log(
-    `  ${DIM}# Set AI_GATEWAY_API_KEY in .env.local (or skip if claude/codex CLI is logged in)${RESET}`,
+    `  ${DIM}# Set your model key in .env.local, or see dist/docs/model-access.md for self-hosted models${RESET}`,
   );
   console.log();
   console.log(
@@ -534,14 +495,15 @@ Currently configured project: \`${id}\` (target: \`${targetRel}\`).
 ## Setup
 
 \`npx deepsec init\` created this workspace and normally completes its
-install, exact Vercel project link, Sandbox/model probes, threat model,
-coverage-guided scans, custom matchers, and first AI processing run.
+install, model-access probe, threat model, coverage-guided scans, custom
+matchers, and first AI processing run.
 
 If setup was interrupted, run \`pnpm deepsec setup\` here or re-run the
 original init command. Checkpoints in \`data/${id}/setup/setup-state.json\`
-skip completed work. The linked Vercel project is always in Sandbox scope.
+skip completed work.
 
-Use \`--model-auth direct --ai-provider <provider>
+Use \`--model-auth custom --ai-provider <name> --ai-base-url <url>\` with
+\`--agent pi\` for a self-hosted OpenAI-compatible model. Use \`--model-auth direct --ai-provider <provider>
 --ai-api-key-env <ENV_NAME>\` to use a user-owned model credential; secret
 values remain in the environment or \`.env.local\`. Use \`--model-auth local\`
 to rely on a machine-wide \`claude\`/\`codex\` login instead — no API key or
@@ -595,10 +557,8 @@ AGENTS.md                Pointer for coding agents
 After \`pnpm install\`:
 
 - Skill: \`node_modules/deepsec/SKILL.md\`
-- Full docs: \`node_modules/deepsec/dist/docs/{getting-started,configuration,models,writing-matchers,plugins,architecture,data-layout,vercel-setup,faq}.md\`
+- Full docs: \`node_modules/deepsec/dist/docs/{getting-started,configuration,models,writing-matchers,plugins,architecture,data-layout,model-access,faq}.md\`
 
-Or browse on
-[GitHub](https://github.com/vercel/deepsec/tree/main/docs).
 `;
 }
 
@@ -638,7 +598,6 @@ function gitignore(): string {
   // project context. Ignore the regenerable / heavy / sensitive bits.
   return `node_modules/
 .env*.local
-.vercel/
 .deepsec-setup.lock
 
 # Scan output — regenerated by \`deepsec scan\` / \`process\`. INFO.md

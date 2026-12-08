@@ -13,7 +13,7 @@ const webappPlugin: DeepsecPlugin = {
 };
 
 export default defineConfig({
-  ai: { mode: "gateway", provider: "vercel" },
+  ai: { mode: "custom", provider: "local", baseUrl: "http://gpu-host:8000/v1" },
   projects: [
     {
       id: "webapp",

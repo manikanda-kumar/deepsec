@@ -25,10 +25,10 @@ clone, `<deepsec-clone>/docs/`:
 - `plugins.md` — plugin slots (matchers, notifiers, ownership, people, executor)
 - `writing-matchers.md` — generated declarative vs hand-authored matchers
 - `models.md` — model selection, defaults, refusals, future models
-- `vercel-setup.md` — exact project link, Sandbox scope, Gateway/BYOK/custom routes
+- `model-access.md` — self-hosted, direct-provider, and local model routes; no-telemetry settings
 - `architecture.md` — pipeline internals
 - `data-layout.md` — `data/` schemas (FileRecord, RunMeta, …)
-- `faq.md` — cost, model choice, sandbox mode, FP rate
+- `faq.md` — cost, model choice, self-hosted models, FP rate
 
 ## How to answer common questions
 
@@ -42,7 +42,7 @@ clone, `<deepsec-clone>/docs/`:
 - **"What does deepsec actually do?"** → `architecture.md`.
 - **"What's in `data/<id>/files/foo.json`?"** → `data-layout.md`.
 - **"Which model / agent should I use?"** → `models.md`.
-- **"How do project linking, Sandbox, or my own credentials work?"** → `vercel-setup.md`.
+- **"How do I use a self-hosted model or my own credentials?"** → `model-access.md`.
 
 Read the doc before paraphrasing. The CLI flag set, defaults, and
 plugin-contract field names change — quote the doc, don't recall.
@@ -68,12 +68,8 @@ commands with `pnpm dlx deepsec` (or that package manager's equivalent) in
 place of `npx deepsec`.
 
 Parse every output line as JSON. On `needs_input`, show the supplied message
-and actions to the user rather than inventing remediation. In particular,
-`VERCEL_AUTH_REQUIRED` normally asks the user to run `npx vercel login`; after
-they do, follow the returned link action from inside `.deepsec`. Use
-`npx vercel link` when the user needs to choose, or the returned parameterized
-`--yes --scope <team-slug> --project <project-name>` form for a known existing
-project. Then rerun the same Deepsec command. Exit code 2 means input is needed
+and actions to the user rather than inventing remediation, then rerun the
+same Deepsec command. Exit code 2 means input is needed
 and exit code 3 means a requested cost/duration boundary stopped the resumable
 run. Never expose credential values, bypass `--yes`, or launch an interactive
 login yourself.

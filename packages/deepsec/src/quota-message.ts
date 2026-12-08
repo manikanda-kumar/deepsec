@@ -1,37 +1,10 @@
 // Renders the message we print when a process/revalidate run is stopped
 // because the agent's upstream credential ran out of quota or credits.
-//
-// The message text is tailored along two axes:
-//   1. *Source* of the exhausted credential — subscription (Claude Pro /
-//      ChatGPT Plus), direct provider key (Anthropic / OpenAI), or AI
-//      Gateway. Determines what the user actually has to do.
-//   2. *Whether the run is already on AI Gateway* — if it is, we never
-//      tell them to "switch to AI Gateway"; instead we point them at the
-//      gateway top-up flow.
-//
-// The classifier sits in the processor package
-// (`classifyQuotaError` → `QuotaSource`); the gateway-detection helper
-// (`isUsingAiGateway`) is also there so it can be reused by tests and
-// downstream consumers without importing the CLI.
+// The text is tailored to the *source* of the exhausted credential
+// (`classifyQuotaError` → `QuotaSource` in the processor package).
 
-import { isUsingAiGateway, type QuotaSource } from "@deepsec/processor";
+import type { QuotaSource } from "@deepsec/processor";
 import { BOLD, DIM, RED, RESET, YELLOW } from "./formatters.js";
-
-// Top-level setup doc — already used by preflight.ts. Kept identical here
-// so the message stays consistent across credential failures and quota
-// failures.
-const SETUP_DOC_URL = "https://github.com/vercel-labs/deepsec/blob/main/docs/vercel-setup.md";
-// Canonical AI Gateway top-up deep link — exactly the URL the gateway
-// itself embeds in its `insufficient_funds` (HTTP 402) error response
-// (see vercel/ai-gateway/lib/gateway/check-billing.ts:44). Lands on the
-// AI dashboard with the top-up modal pre-opened, so the user is one
-// click from adding credit. Mirroring the gateway's own choice keeps the
-// remediation consistent if a user got the upstream error before us.
-const AI_GATEWAY_TOPUP_URL = "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai%3Fmodal%3Dtop-up";
-// Pricing/top-up doc for users who want the long-form explanation
-// (auto-top-up configuration, free vs paid tier, etc.).
-const AI_GATEWAY_TOPUP_DOC_URL =
-  "https://vercel.com/docs/ai-gateway/pricing#top-up-your-ai-gateway-credits";
 
 function sourceLabel(source: QuotaSource): string {
   switch (source) {
@@ -44,7 +17,7 @@ function sourceLabel(source: QuotaSource): string {
     case "openai-subscription":
       return "ChatGPT subscription";
     case "gateway-credits":
-      return "Vercel AI Gateway credits";
+      return "Model gateway credits";
     case "unknown":
       return "AI provider quota";
   }
@@ -64,22 +37,12 @@ export function renderQuotaMessage(args: {
   projectId: string;
 }): string {
   const { source, rawMessage, command, projectId } = args;
-  const onGateway = isUsingAiGateway();
   const lines: string[] = [];
 
   lines.push("");
   lines.push(`${RED}${BOLD}✘ Stopped: ${sourceLabel(source)} exhausted${RESET}`);
 
-  // Body — branches on whether the user is already routing through the
-  // gateway. We never tell a gateway user to "switch to gateway."
-  if (onGateway || source === "gateway-credits") {
-    lines.push("");
-    lines.push("  Your Vercel AI Gateway balance is empty. Add credits or enable");
-    lines.push("  auto-top-up:");
-    lines.push("");
-    lines.push(`    Top up now:  ${AI_GATEWAY_TOPUP_URL}`);
-    lines.push(`    Pricing:     ${AI_GATEWAY_TOPUP_DOC_URL}`);
-  } else if (source === "claude-subscription" || source === "openai-subscription") {
+  if (source === "claude-subscription" || source === "openai-subscription") {
     lines.push("");
     lines.push(
       `  ${YELLOW}Subscriptions (Claude Pro/Max, ChatGPT Plus) are useful for evaluating${RESET}`,
@@ -88,32 +51,22 @@ export function renderQuotaMessage(args: {
       `  ${YELLOW}deepsec but generally do not have enough headroom for full repo scans.${RESET}`,
     );
     lines.push("");
-    lines.push(`  ${BOLD}Recommended: switch to Vercel AI Gateway.${RESET}`);
-    lines.push("");
-    lines.push(`    ${DIM}# from your repo root${RESET}`);
-    lines.push("    npx vercel link");
-    lines.push("    npx vercel env pull");
-    lines.push("");
-    lines.push(`  Or set ${BOLD}AI_GATEWAY_API_KEY=vck_…${RESET} in .env.local.`);
-    lines.push(`  Setup: ${SETUP_DOC_URL}`);
+    lines.push(`  Switch to an API key or a self-hosted model endpoint:`);
+    lines.push(
+      `    ${DIM}--model-auth direct${RESET}  or  ${DIM}--model-auth custom --ai-base-url <url>${RESET}`,
+    );
   } else {
-    // anthropic-credits / openai-quota / unknown
     const accountPhrase =
       source === "anthropic-credits"
         ? "Your direct Anthropic account"
         : source === "openai-quota"
           ? "Your direct OpenAI account"
-          : "Your AI provider account";
+          : source === "gateway-credits"
+            ? "Your model gateway account"
+            : "Your AI provider account";
     lines.push("");
     lines.push(`  ${accountPhrase} is out of credits/quota.`);
-    lines.push("");
-    lines.push(`  Either top up that account, or switch to ${BOLD}Vercel AI Gateway${RESET}`);
-    lines.push("  for unified billing and observability:");
-    lines.push("");
-    lines.push("    npx vercel link");
-    lines.push("    npx vercel env pull");
-    lines.push("");
-    lines.push(`  Setup: ${SETUP_DOC_URL}`);
+    lines.push(`  Top up that account, or point deepsec at another ${BOLD}model endpoint${RESET}.`);
   }
 
   // Always tail with the upstream's verbatim message — at most one short

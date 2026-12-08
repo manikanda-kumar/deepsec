@@ -27,7 +27,8 @@ npx deepsec init
 
 The command guides you through everything. It asks you to pick an AI model
 (with benchmark scores and prices to compare) and how to pay for model
-usage — your own OpenAI/Anthropic API key, or Vercel AI Gateway — and then
+usage — a self-hosted OpenAI-compatible model, your own OpenAI/Anthropic
+key, or an existing `claude`/`codex` login — and then
 works unattended: it studies your codebase, scans it, and runs the AI
 review. The only thing it adds to your repository is a `.deepsec/` folder
 where all of its state and findings live.
@@ -76,7 +77,7 @@ absolute machine-readable paths.
 - [Configuration](https://github.com/vercel-labs/deepsec/blob/main/docs/configuration.md)
 - [Plugins](https://github.com/vercel-labs/deepsec/blob/main/docs/plugins.md)
 - [Models](https://github.com/vercel-labs/deepsec/blob/main/docs/models.md)
-- [Project link and credentials](https://github.com/vercel-labs/deepsec/blob/main/docs/vercel-setup.md)
+- [Model access](https://github.com/vercel-labs/deepsec/blob/main/docs/model-access.md)
 - [Architecture](https://github.com/vercel-labs/deepsec/blob/main/docs/architecture.md)
 - [Data layout](https://github.com/vercel-labs/deepsec/blob/main/docs/data-layout.md)
 - [FAQ](https://github.com/vercel-labs/deepsec/blob/main/docs/faq.md)
@@ -85,33 +86,26 @@ absolute machine-readable paths.
 
 ## AI provider
 
-By default, deepsec routes model calls through Vercel AI Gateway, which
-gives access to every major model without provider-specific keys. You can
-instead bring your own key — OpenAI, Anthropic, or a custom HTTPS
-provider — by passing `--model-auth direct` with `--ai-provider` and
-`--ai-api-key-env` to `init`; no Vercel account is needed in that mode.
-Deepsec only ever stores the *name* of the environment variable holding
-your key, never the key itself. See
-[project link and credentials](https://github.com/vercel-labs/deepsec/blob/main/docs/vercel-setup.md)
+deepsec sends traffic only to the model endpoint you configure, and it has
+no telemetry. To use a self-hosted OpenAI-compatible model, such as GLM 5.3
+Flash served by vLLM, run:
+
+```bash
+npx deepsec init --agent pi --model local/glm-5.3-flash \
+  --model-auth custom --ai-provider local --ai-base-url http://gpu-host:8000/v1
+```
+
+You can instead use your own OpenAI or Anthropic key with
+`--model-auth direct`, or an existing `claude`/`codex` login with
+`--model-auth local`. Deepsec only ever stores the *name* of the
+environment variable holding a key, never the key itself. See
+[model access](https://github.com/vercel-labs/deepsec/blob/main/docs/model-access.md)
 for the full reference.
 
 If a `process` or `revalidate` run halts because the upstream credential
 ran out of quota or credits, deepsec stops gracefully and tells you
-where to top up. Re-run the same command afterward and it picks up
+what ran out. Re-run the same command afterward and it picks up
 where it left off.
-
-## Distributed execution (optional)
-
-Large monorepos can fan work across [Vercel Sandbox](https://vercel.com/docs/vercel-sandbox) microVMs:
-
-```bash
-pnpm deepsec sandbox process --project-id my-app --sandboxes 10 --concurrency 4
-```
-
-Setup already verified the Vercel connection, so this needs no extra
-onboarding. The local working tree is tarballed and uploaded; `.git` is
-excluded. Model credentials remain host-side and are injected only at the
-selected egress host.
 
 ## Security model of deepsec itself
 
@@ -119,10 +113,9 @@ Treat `deepsec` like a coding agent with full shell access on the enviroment tha
 running on. It is designed to run on trusted inputs (your source code) but you may still
 be concerned about prompt injection due to external dependencies or vendored code.
 
-Running on a sandbox (see above) does limit the potential exposure substantially:
-
-- The API keys for the coding agents are injected outside of the sandbox and hence cannot be exfiltrated
-- For the worker sandboxes, network egress from the sandbox is limited to coding agent hosts (Egress is allowed during the bootstrap process, but this does not run the coding agent)
+Codex runs its shell without network access, and Pi has only read-only
+file tools. Claude Code's Bash tool has no network rule, so block outbound
+traffic at the host when you need a strict egress guarantee.
 
 ## Workflow reference
 
@@ -138,7 +131,6 @@ Running on a sandbox (see above) does limit the potential exposure substantially
 | `export`        | Per-finding JSON or directory of markdown files          |
 | `metrics`       | Cross-project counts: severities, vulns by type, TPs     |
 | `status`        | Snapshot of the project mirror                           |
-| `sandbox <cmd>` | Run any of the above on Vercel Sandbox microVMs          |
 
 ## License
 

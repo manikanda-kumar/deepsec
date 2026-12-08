@@ -3,21 +3,17 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
-  attributionHeaders,
   buildInvestigateFieldRepairPrompt,
   buildInvestigateJsonRepairPrompt,
   buildRevalidateJsonRepairPrompt,
   classifyQuotaError,
   formatJsonRepairFailureDebugText,
-  isGatewayBaseUrl,
   isTransientError,
-  isUsingAiGateway,
   parseInvestigateResults,
   parseRefusalReport,
   parseRevalidateVerdicts,
   QuotaExhaustedError,
   runInvestigateFieldRepairLoop,
-  setAttributionVersion,
   writeParseFailureDebug,
 } from "../agents/shared.js";
 
@@ -198,89 +194,6 @@ describe("QuotaExhaustedError", () => {
     expect(e.message).toContain("anthropic-credits");
     expect(e.name).toBe("QuotaExhaustedError");
     expect(e instanceof Error).toBe(true);
-  });
-});
-
-describe("isUsingAiGateway", () => {
-  // We mutate process.env directly — capture and restore so tests don't
-  // bleed environment into each other.
-  const KEYS = ["AI_GATEWAY_API_KEY", "ANTHROPIC_BASE_URL", "OPENAI_BASE_URL"] as const;
-  const saved: Record<string, string | undefined> = {};
-  beforeEach(() => {
-    for (const k of KEYS) saved[k] = process.env[k];
-    for (const k of KEYS) delete process.env[k];
-  });
-  afterEach(() => {
-    for (const k of KEYS) {
-      if (saved[k] === undefined) delete process.env[k];
-      else process.env[k] = saved[k];
-    }
-  });
-
-  it("returns true when AI_GATEWAY_API_KEY is set", () => {
-    process.env.AI_GATEWAY_API_KEY = "vck_x";
-    expect(isUsingAiGateway()).toBe(true);
-  });
-
-  it("returns true when ANTHROPIC_BASE_URL points at the gateway", () => {
-    process.env.ANTHROPIC_BASE_URL = "https://ai-gateway.vercel.sh";
-    expect(isUsingAiGateway()).toBe(true);
-  });
-
-  it("returns true when OPENAI_BASE_URL points at the gateway (with trailing slash)", () => {
-    process.env.OPENAI_BASE_URL = "https://ai-gateway.vercel.sh/v1/";
-    expect(isUsingAiGateway()).toBe(true);
-  });
-
-  it("returns false when neither base URL points at the gateway", () => {
-    process.env.ANTHROPIC_BASE_URL = "https://api.anthropic.com";
-    process.env.OPENAI_BASE_URL = "https://api.openai.com/v1";
-    expect(isUsingAiGateway()).toBe(false);
-  });
-
-  it("returns false when no relevant env vars are set", () => {
-    expect(isUsingAiGateway()).toBe(false);
-  });
-});
-
-describe("isGatewayBaseUrl", () => {
-  it("accepts the Anthropic-adapter root URL, with and without trailing slash", () => {
-    expect(isGatewayBaseUrl("https://ai-gateway.vercel.sh")).toBe(true);
-    expect(isGatewayBaseUrl("https://ai-gateway.vercel.sh/")).toBe(true);
-  });
-
-  it("accepts the OpenAI-compat /v1 URL, with and without trailing slash", () => {
-    expect(isGatewayBaseUrl("https://ai-gateway.vercel.sh/v1")).toBe(true);
-    expect(isGatewayBaseUrl("https://ai-gateway.vercel.sh/v1/")).toBe(true);
-  });
-
-  it("rejects direct-provider URLs and undefined", () => {
-    expect(isGatewayBaseUrl("https://api.anthropic.com")).toBe(false);
-    expect(isGatewayBaseUrl("https://api.openai.com/v1")).toBe(false);
-    expect(isGatewayBaseUrl(undefined)).toBe(false);
-    expect(isGatewayBaseUrl("")).toBe(false);
-  });
-});
-
-describe("attributionHeaders", () => {
-  // Ordering matters within this block: the fallback assertion must run
-  // before setAttributionVersion mutates module state. Vitest executes
-  // `it`s in declaration order, and module isolation gives other test
-  // files a fresh copy.
-  it("falls back to a bare title when the version setter never ran", () => {
-    expect(attributionHeaders()).toEqual({
-      "http-referer": "https://deepsec.sh",
-      "x-title": "deepsec",
-    });
-  });
-
-  it("embeds the version after setAttributionVersion", () => {
-    setAttributionVersion("9.9.9-test");
-    expect(attributionHeaders()["x-title"]).toBe("deepsec/9.9.9-test");
-  });
-
-  it("returns a fresh object per call (call sites mutate/merge)", () => {
-    expect(attributionHeaders()).not.toBe(attributionHeaders());
   });
 });
 
