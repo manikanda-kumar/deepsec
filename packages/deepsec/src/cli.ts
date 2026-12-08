@@ -18,6 +18,7 @@ import { scanCommand } from "./commands/scan.js";
 import { setupCommand } from "./commands/setup.js";
 import { statusCommand } from "./commands/status.js";
 import { triageCommand } from "./commands/triage.js";
+import { verifyCommand } from "./commands/verify.js";
 import { loadConfig } from "./load-config.js";
 import { modelRouteFromCli } from "./setup/options.js";
 import {
@@ -137,8 +138,8 @@ Examples:
   $ npx deepsec init --package-manager npm    # use npm in the isolated workspace
   $ MY_KEY=... npx deepsec init --agent codex --model-auth direct --ai-provider openai --ai-api-key-env MY_KEY
   $ npx deepsec init --model-auth local       # machine-wide claude/codex logins; no API key
-  $ npx deepsec init audits ../my-app         # custom workspace + target
   $ npx deepsec init --agent pi --model local/glm-5.3-flash --model-auth custom --ai-provider local --ai-base-url http://gpu-host:8000/v1
+  $ npx deepsec init audits ../my-app         # custom workspace + target
   $ npx deepsec init .deepsec . --id my-app   # override the auto-derived id`,
   )
   .action(
@@ -414,6 +415,46 @@ program
   .option("--only-slugs <csv>", "Only revalidate findings with one of these vulnSlugs")
   .option("--skip-slugs <csv>", "Skip findings with any of these vulnSlugs")
   .action(revalidateCommand);
+
+program
+  .command("verify")
+  .description(
+    "Check that findings cite real code, then optionally fire a PoC at an allowlisted staging URL",
+  )
+  .option(
+    "--project-id <id>",
+    "Project identifier (default: the only project in deepsec.config.ts; required if there are multiple)",
+  )
+  .option(
+    "--target <url>",
+    "Base URL for PoCs (default: verify.targetUrl). Its host must be in verify.allowedHosts",
+  )
+  .option("--evidence-only", "Run the offline evidence check only; send no requests")
+  .option(
+    "--nuclei-templates <path>",
+    "Also run nuclei with these local templates against the target (default: verify.nuclei.templates)",
+  )
+  .option("--nuclei-bin <path>", "nuclei binary (default: verify.nuclei.bin, else nuclei on PATH)")
+  .option("--agent <type>", "Agent that plans PoCs: codex, claude, or pi")
+  .option("--model <model>", "Model that plans PoCs")
+  .option("--ai-provider <provider>", "Pi: provider to override for --ai-base-url")
+  .option("--ai-base-url <url>", "Pi: provider base URL override")
+  .option("--ai-api-key-env <name>", "Pi: environment variable that holds the provider API key")
+  .option(
+    "--ai-header <name=value>",
+    "Pi: extra provider request header; repeatable",
+    collectRepeatable,
+    [],
+  )
+  .option("--max-turns <n>", "Max planner turns per finding", parseInt)
+  .option("--thinking-level <level>", "Reasoning effort: minimal, low, medium, high, or xhigh")
+  .option("--min-severity <sev>", "Only verify findings at this severity or above")
+  .option("--force", "Re-verify findings that already have a verification")
+  .option("--limit <n>", "Max findings to verify", parseInt)
+  .option("--filter <prefix>", "Only verify files matching this path prefix")
+  .option("--only-slugs <csv>", "Only verify findings with one of these vulnSlugs")
+  .option("--root <path>", "Override rootPath from project.json")
+  .action(verifyCommand);
 
 program
   .command("enrich")

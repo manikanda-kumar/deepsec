@@ -134,6 +134,20 @@ parallel without stepping on each other.
 
 Empirically reduces FP rate by 50%+ on most repos.
 
+### verify
+
+- **What it does:** Checks that each finding cites real code, then
+  optionally sends an agent-planned PoC to an allowlisted staging URL.
+  deepsec sends every request and confirms a finding only when a proof
+  string the plan declared beforehand appears in a response. With
+  `verify.nuclei`, it also runs local nuclei templates against the same
+  target through an allowlist proxy.
+- **Cost:** Free with `--evidence-only`. Otherwise one agent run per
+  finding that passes the evidence check.
+- **Inputs:** Findings with no `verification` field, or with `--force`.
+- **Outputs:** `verification: { status, evidence, poc?, … }` on each
+  finding. See [configuration](configuration.md#runtime-verification).
+
 ### enrich
 
 - **What it does:** Attach git committer info and (with a plugin)

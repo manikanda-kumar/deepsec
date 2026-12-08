@@ -34,6 +34,39 @@ export const revalidationSchema = z.object({
   model: z.string(),
 });
 
+export const verificationSchema = z.object({
+  status: z.enum(["evidence-missing", "evidence-present", "confirmed", "unproven", "skipped"]),
+  evidence: z.object({
+    fileExists: z.boolean(),
+    linesInRange: z.boolean(),
+    snippetFound: z.boolean(),
+    details: z.string(),
+  }),
+  poc: z
+    .object({
+      target: z.string(),
+      confirmed: z.boolean(),
+      proof: z.string().optional(),
+      markerReflected: z.boolean(),
+      requests: z.array(z.string()),
+      reasoning: z.string(),
+    })
+    .optional(),
+  nuclei: z
+    .array(
+      z.object({
+        templateId: z.string(),
+        name: z.string(),
+        severity: z.string(),
+        matchedAt: z.string(),
+      }),
+    )
+    .optional(),
+  verifiedAt: z.string(),
+  runId: z.string(),
+  model: z.string().optional(),
+});
+
 export const findingSchema = z.object({
   // Stable deterministic identity (`finding_<sha256 prefix>`). Optional
   // for records written before the field existed; backfilled on load.
@@ -56,6 +89,7 @@ export const findingSchema = z.object({
     })
     .optional(),
   revalidation: revalidationSchema.optional(),
+  verification: verificationSchema.optional(),
   producedByRunId: z.string().optional(),
 });
 
@@ -246,7 +280,7 @@ export const runMetaSchema = z.object({
   rootPath: z.string(),
   createdAt: z.string(),
   completedAt: z.string().optional(),
-  type: z.enum(["scan", "process", "revalidate"]),
+  type: z.enum(["scan", "process", "revalidate", "verify"]),
   phase: z.enum(["running", "done", "error"]),
   pid: z.number().optional(),
   hostname: z.string().optional(),

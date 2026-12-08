@@ -131,6 +131,7 @@ The on-disk path mirrors the source path under `<rootPath>` plus a
 | `confidence` | `"high" \| "medium" \| "low"` | The agent's self-rated confidence. |
 | `triage` | `Triage?` | Set by `triage`. |
 | `revalidation` | `Revalidation?` | Set by `revalidate`. |
+| `verification` | `Verification?` | Set by `verify`. |
 
 ### `Triage` (set by `deepsec triage`)
 
@@ -153,6 +154,18 @@ The on-disk path mirrors the source path under `<rootPath>` plus a
 | `revalidatedAt` | `string` (ISO) | Timestamp. |
 | `runId` | `string` | runId of the revalidate run. |
 | `model` | `string` | Model used. |
+
+### `Verification` (set by `deepsec verify`)
+
+| Field | Type | Purpose |
+|---|---|---|
+| `status` | `"evidence-missing" \| "evidence-present" \| "confirmed" \| "unproven" \| "skipped"` | Outcome. See [runtime verification](configuration.md#runtime-verification). |
+| `evidence` | `{ fileExists, linesInRange, snippetFound, details }` | Offline check. `snippetFound` is advisory and never fails a finding. |
+| `poc` | `{ target, confirmed, proof?, markerReflected, requests, reasoning }?` | Set when a PoC ran. `requests` lists `METHOD path -> status` for each request, including blocked ones. |
+| `nuclei` | `{ templateId, name, severity, matchedAt }[]?` | Nuclei hits on the same bug class and PoC path. Never changes `status`. |
+| `verifiedAt` | `string` (ISO) | Timestamp. |
+| `runId` | `string` | runId of the verify run. |
+| `model` | `string?` | Model that planned the PoC. |
 
 ### `AnalysisEntry`
 
@@ -209,7 +222,7 @@ analyzed    -- AnalysisEntry appended; findings updated
 
 ## `runs/<runId>.json` — RunMeta
 
-One per `scan` / `process` / `revalidate` invocation. Used for status
+One per `scan` / `process` / `revalidate` / `verify` invocation. Used for status
 reporting (`deepsec status`) and for filtering exports by run.
 
 | Field | Type | Purpose |
@@ -219,7 +232,7 @@ reporting (`deepsec status`) and for filtering exports by run.
 | `rootPath` | `string` | Resolved root for the run. |
 | `createdAt` | `string` (ISO) | Run start. |
 | `completedAt` | `string?` (ISO) | Run end (absent while running). |
-| `type` | `"scan" \| "process" \| "revalidate"` | Stage. |
+| `type` | `"scan" \| "process" \| "revalidate" \| "verify"` | Stage. |
 | `phase` | `"running" \| "done" \| "error"` | Terminal status. |
 | `scannerConfig` | `{ matcherSlugs }?` | Set on scan runs. |
 | `processorConfig` | `{ agentType, model, modelConfig }?` | Set on process / revalidate runs. |

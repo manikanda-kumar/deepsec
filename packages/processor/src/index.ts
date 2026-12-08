@@ -85,6 +85,7 @@ export {
 } from "./reconcile.js";
 export { type RunSetupTaskParams, runSetupTask } from "./setup-agent.js";
 export { triage } from "./triage.js";
+export { type VerifyProgress, type VerifyResult, verify } from "./verify/index.js";
 
 export function createDefaultAgentRegistry(): AgentRegistry {
   const registry = new AgentRegistry();

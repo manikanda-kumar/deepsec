@@ -56,6 +56,7 @@ For later scans, work from inside `.deepsec/`:
 pnpm deepsec scan        # fast pattern scan, free
 pnpm deepsec process     # AI review of new candidates
 pnpm deepsec revalidate  # optional, cuts false-positive rate
+pnpm deepsec verify      # optional, checks citations and fires PoCs at staging
 pnpm deepsec export --format md-dir --out ./findings
 ```
 
@@ -126,6 +127,7 @@ traffic at the host when you need a strict egress guarantee.
 | `process --diff`| PR-mode: scan + investigate only files changed in a diff |
 | `triage`        | Lightweight P0/P1/P2 classification (cheaper model)      |
 | `revalidate`    | Re-check existing findings; checks git history for fixes |
+| `verify`        | Check citations; fire PoCs at an allowlisted staging URL |
 | `enrich`        | Add git committer info + (with a plugin) ownership data  |
 | `report`        | Markdown + JSON summary for one project                  |
 | `export`        | Per-finding JSON or directory of markdown files          |

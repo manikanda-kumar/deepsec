@@ -36,6 +36,7 @@ see [`samples/webapp/deepsec.config.ts`](https://github.com/vercel-labs/deepsec/
 | `defaultThinkingLevel` | `string` | Default reasoning effort (`minimal` through `xhigh`) selected during setup. |
 | `codex` | `{ cyberAccessProgram?: "standard" \| "daybreak_blue" \| "daybreak_red" }` | Codex-only settings. `--cyber-access-program` overrides `cyberAccessProgram`. See [models](models.md#cyber-access-programs). |
 | `ai` | `ModelRoute` | Non-secret model credential route selected and verified by setup. |
+| `verify` | `{ allowedHosts: string[]; targetUrl?: string; nuclei?: { templates: string; bin?: string } }` | Hosts a `verify` PoC may reach, and its default target. See [Runtime verification](#runtime-verification). |
 | `dataDir` | `string` | Override the `data/` directory. Defaults to `./data`. |
 
 ## Model route
@@ -72,6 +73,77 @@ ai: {
 route in each fresh process. Explicit per-command Pi provider flags take
 precedence. Run `deepsec setup --model-auth …` to change and verify the route
 instead of hand-editing it.
+
+## Runtime verification
+
+`deepsec verify` checks each finding in two stages. The offline evidence check
+confirms that the cited file exists and the cited lines are inside it. A
+finding that fails is marked `evidence-missing`, without a model call or a
+network request.
+
+When a target is set, the agent reads the code and writes a request plan with a
+proof string it declares in advance. deepsec sends the requests itself and marks
+the finding `confirmed` only when that exact string appears in a response. Point
+it at a staging or ephemeral deployment built from the same commit, never at
+production: a working SQL injection or SSRF proof has real side effects.
+
+```ts
+verify: {
+  // Exact hosts; a bare host allows any port, host:port pins one.
+  allowedHosts: ["staging.internal.example.com", "localhost:3000"],
+  targetUrl: "https://staging.internal.example.com",
+}
+```
+
+deepsec refuses any request whose host isn't in `allowedHosts`, including each
+redirect hop, and runs one finding at a time. Without `allowedHosts`, a target
+is rejected. Without a target, or with `--evidence-only`, `verify` sends no
+requests. `--target <url>` overrides `targetUrl` for one run.
+
+```bash
+pnpm deepsec verify --evidence-only            # offline, free
+pnpm deepsec verify --min-severity HIGH        # PoCs against verify.targetUrl
+```
+
+| Status | Meaning |
+|---|---|
+| `evidence-missing` | The cited file or lines don't exist. Treat as a false positive. |
+| `evidence-present` | The citation is real. No PoC ran. |
+| `confirmed` | The declared proof appeared in a response from the target. |
+| `unproven` | A PoC ran without proof. This doesn't show the code is safe. |
+| `skipped` | The agent judged the finding unreachable over HTTP. |
+
+### Nuclei cross-check
+
+With `verify.nuclei` set, `verify` also runs
+[nuclei](https://github.com/projectdiscovery/nuclei) against the same target
+before any PoC. Nuclei templates send fixed requests and match fixed
+responses, so they give a second opinion that doesn't depend on a model.
+Install nuclei yourself and keep the templates you trust in a local directory;
+deepsec never downloads either.
+
+```ts
+verify: {
+  allowedHosts: ["staging.internal.example.com"],
+  targetUrl: "https://staging.internal.example.com",
+  // Relative to this config file. bin defaults to nuclei on PATH.
+  nuclei: { templates: "./nuclei-templates", bin: "/opt/nuclei/nuclei" },
+}
+```
+
+deepsec runs nuclei with update checks, interactsh callbacks, and cloud upload
+turned off, runs HTTP templates only, and routes all traffic through a
+loopback proxy that applies `allowedHosts`. A template that redirects off the
+allowlist is refused and listed as blocked.
+
+A nuclei hit is added to a finding's `verification.nuclei` when its template
+tags match the finding's bug class and it hit a path the finding's PoC
+requested. A hit never changes `status`. Hits that match no finding are
+printed at the end of the run: those are bugs the code review missed. If
+nuclei fails to start, the run stops before any model call.
+
+Use `--nuclei-templates <path>` and `--nuclei-bin <path>` to override the
+config for one run.
 
 ## ProjectDeclaration
 

@@ -47,6 +47,28 @@ export interface DeepsecConfig {
     /** Custom providers may declare the secret-bearing request header without storing its value. */
     credentialHeader?: { name: string; scheme: "bearer" | "raw" };
   };
+  /**
+   * Runtime verification (`verify` stage). A PoC may only reach hosts listed
+   * here — deepsec performs every request itself and refuses any host not on
+   * the list, including redirect hops. Without `allowedHosts`, `verify` runs
+   * evidence checks only.
+   */
+  verify?: {
+    /**
+     * Hosts a PoC may target, as `host` or `host:port`. Exact match, no
+     * wildcards. A bare host matches any port; `host:port` pins the port.
+     * Loopback (`127.0.0.1`, `localhost`) is allowed only when listed here.
+     */
+    allowedHosts: string[];
+    /** Default base URL for PoCs; its host must be in `allowedHosts`. */
+    targetUrl?: string;
+    /**
+     * Cross-check with nuclei against the same target. Templates come only
+     * from this local path (relative to the config file); deepsec never
+     * downloads them. All nuclei traffic goes through the allowlist.
+     */
+    nuclei?: { templates: string; bin?: string };
+  };
   /** Override the data directory (default: `./data`). */
   dataDir?: string;
 }

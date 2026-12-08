@@ -6,7 +6,7 @@ export interface RunMeta {
   rootPath: string;
   createdAt: string;
   completedAt?: string;
-  type: "scan" | "process" | "revalidate";
+  type: "scan" | "process" | "revalidate" | "verify";
   phase: "running" | "done" | "error";
   /**
    * OS process id of the run owner, captured at `createRunMeta`. Combined
@@ -194,6 +194,75 @@ export interface Revalidation {
   model: string;
 }
 
+// --- Verification (produced by the `verify` stage) ---
+
+export type VerificationStatus =
+  // Deterministic, offline: the file/lines/snippet the finding quotes are not
+  // in the repo. A hard false-positive signal — no model, no network needed.
+  | "evidence-missing"
+  // Deterministic checks passed; no runtime proof was attempted or obtained
+  // (no target configured, not reachable over HTTP, or --evidence-only).
+  | "evidence-present"
+  // A PoC fired at an allowlisted target and produced objective proof.
+  | "confirmed"
+  // A PoC was attempted but produced no objective proof. NOT a false positive
+  // — absence of a working PoC never proves the code is safe.
+  | "unproven"
+  // Not eligible for a PoC this run (e.g. the planner judged it unreachable).
+  | "skipped";
+
+/** Deterministic, offline check that the finding points at real code. */
+export interface EvidenceCheck {
+  /** `filePath` exists under the project root. */
+  fileExists: boolean;
+  /** Every `lineNumbers` entry is within the file's line count. */
+  linesInRange: boolean;
+  /**
+   * Best-effort: a code-shaped token quoted in the finding (camelCase,
+   * snake_case, dotted name, or path) appears in the file. False never fails the finding on
+   * its own — descriptions paraphrase — it only lowers confidence.
+   */
+  snippetFound: boolean;
+  details: string;
+}
+
+/** One PoC attempt against an allowlisted target. */
+export interface PocAttempt {
+  /** The allowlisted base URL the requests were actually sent to. */
+  target: string;
+  confirmed: boolean;
+  /** The plan-declared proof string deepsec found in a response. */
+  proof?: string;
+  /**
+   * deepsec saw its injected marker in a response body. A signal only:
+   * escaped output still contains it, so it never confirms on its own.
+   */
+  markerReflected: boolean;
+  /** One-line summaries of each request deepsec sent: `METHOD path -> status`. */
+  requests: string[];
+  reasoning: string;
+}
+
+/** A nuclei template hit on the same bug class and path as the finding's PoC. */
+export interface NucleiMatch {
+  templateId: string;
+  name: string;
+  severity: string;
+  matchedAt: string;
+}
+
+export interface Verification {
+  status: VerificationStatus;
+  evidence: EvidenceCheck;
+  poc?: PocAttempt;
+  /** Nuclei hits that corroborate this finding. Never changes `status`. */
+  nuclei?: NucleiMatch[];
+  verifiedAt: string;
+  runId: string;
+  /** The model used for PoC planning/judging, absent for evidence-only runs. */
+  model?: string;
+}
+
 export type TriagePriority = "P0" | "P1" | "P2" | "skip";
 
 export interface Triage {
@@ -228,6 +297,7 @@ export interface Finding {
   confidence: Confidence;
   triage?: Triage;
   revalidation?: Revalidation;
+  verification?: Verification;
   /**
    * The run that first surfaced this finding (the one that appended it
    * to `FileRecord.findings`). Set once at append time and never updated
